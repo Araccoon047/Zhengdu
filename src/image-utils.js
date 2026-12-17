@@ -70,3 +70,91 @@ export async function imageFileToDataUrl(file, maxSide, quality = 0.82) {
     reader.readAsDataURL(file)
   })
 }
+
+const MOMENT_GIF_MAX_BYTES = 5 * 1024 * 1024
+const MOMENT_IMAGE_MAX_BYTES = 30 * 1024 * 1024
+
+function canvasSupportsWebp() {
+  try {
+    return document.createElement('canvas').toDataURL('image/webp').indexOf('image/webp') === 5
+  } catch {
+    return false
+  }
+}
+
+function loadImageElement(src) {
+  return new Promise((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => resolve(image)
+    image.onerror = () => reject(new Error('图片解析失败'))
+    image.src = src
+  })
+}
+
+export async function imageFileToMomentDataUrl(file, options = {}) {
+  if (!file || !String(file.type || '').startsWith('image/')) {
+    throw new Error('请选择图片文件')
+  }
+  if (file.type === 'image/gif') {
+    if (file.size > MOMENT_GIF_MAX_BYTES) throw new Error('GIF 图片请选择 5MB 以内的文件')
+    return imageFileToOriginalDataUrl(file)
+  }
+  if (file.size > MOMENT_IMAGE_MAX_BYTES) {
+    throw new Error('图片过大，请选择 30MB 以内的文件')
+  }
+  const maxEdge = Math.max(120, Number(options.maxEdge) || 800)
+  const quality = Math.max(0.3, Math.min(0.95, Number(options.quality) || 0.86))
+  const original = await imageFileToOriginalDataUrl(file)
+  let source = null
+  let width = 0
+  let height = 0
+  let bitmap = null
+  try {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
+      } catch {
+        bitmap = await createImageBitmap(file)
+      }
+      source = bitmap
+      width = bitmap.width
+      height = bitmap.height
+    }
+  } catch {
+    source = null
+  }
+  if (!source) {
+    const image = await loadImageElement(original)
+    source = image
+    width = image.naturalWidth || image.width
+    height = image.naturalHeight || image.height
+  }
+  if (!width || !height) {
+    if (bitmap?.close) bitmap.close()
+    return original
+  }
+  const scale = Math.min(1, maxEdge / Math.max(width, height))
+  if (scale >= 1 && original.length <= 1200000) {
+    if (bitmap?.close) bitmap.close()
+    return original
+  }
+  const targetWidth = Math.max(1, Math.round(width * scale))
+  const targetHeight = Math.max(1, Math.round(height * scale))
+  const canvas = document.createElement('canvas')
+  canvas.width = targetWidth
+  canvas.height = targetHeight
+  const context = canvas.getContext('2d')
+  context.imageSmoothingEnabled = true
+  context.imageSmoothingQuality = 'high'
+  context.drawImage(source, 0, 0, targetWidth, targetHeight)
+  if (bitmap?.close) bitmap.close()
+  let output = ''
+  try {
+    if (file.type === 'image/png') output = canvas.toDataURL('image/png')
+    else if (canvasSupportsWebp()) output = canvas.toDataURL('image/webp', quality)
+    else output = canvas.toDataURL('image/jpeg', quality)
+  } catch {
+    output = ''
+  }
+  return output && output.length < original.length ? output : original
+}

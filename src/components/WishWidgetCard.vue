@@ -36,7 +36,7 @@ function openWishlist() {
 </template>
 
 <style scoped>
-.wish-widget-card{width:100%;height:100%;min-width:0;min-height:0;padding:clamp(8px,5cqw,16px);border:1px solid var(--theme-border-soft);border-radius:20px;background:var(--theme-surface);color:var(--theme-text);display:flex;align-items:center;gap:clamp(8px,5cqw,13px);overflow:hidden;cursor:pointer;box-shadow:none;filter:none;container-type:size}
+.wish-widget-card{width:100%;height:100%;min-width:0;min-height:0;padding:clamp(8px,5cqw,16px);border:1px solid var(--theme-border-soft);border-radius:var(--widget-radius,20px);background:var(--theme-surface);color:var(--theme-text);display:flex;align-items:center;gap:clamp(8px,5cqw,13px);overflow:hidden;cursor:pointer;box-shadow:none;filter:none;container-type:size}
 .wish-widget-mark{flex:none;width:clamp(38px,30cqw,54px);aspect-ratio:1;border-radius:50%;background:var(--theme-soft);color:var(--theme-primary);display:grid;place-items:center;font-size:clamp(18px,12cqw,28px)}
 .wish-widget-copy{display:flex;flex:1;min-width:0;flex-direction:column;gap:3px}.wish-widget-copy>span{color:var(--theme-muted);font-size:clamp(7px,4cqw,10px);font-weight:800;letter-spacing:.08em}.wish-widget-copy strong{overflow:hidden;color:var(--theme-text-strong);font-size:clamp(11px,7cqw,17px);line-height:1.2;text-overflow:ellipsis;white-space:nowrap}.wish-widget-copy small{overflow:hidden;color:var(--theme-muted);font-size:clamp(7px,4.2cqw,10px);line-height:1.3;text-overflow:ellipsis;white-space:nowrap}
 .wish-widget-arrow{flex:none;color:var(--theme-primary);font-size:clamp(16px,10cqw,24px)}.wish-widget-card.editing{cursor:grab}

@@ -14,8 +14,6 @@ const position = ref(loadPosition())
 const panelOpen = ref(false)
 const dragging = ref(false)
 const listRef = ref(null)
-const avatarBubble = ref({ side: '', text: '' })
-let avatarBubbleTimer = 0
 let moved = false
 let startX = 0
 let startY = 0
@@ -43,10 +41,6 @@ const contactAvatar = computed(() => settings.opponentAvatarImage || '')
 const userAvatar = computed(() => settings.anniversaryAvatarB || '')
 const contactInitial = computed(() => String(settings.opponentAvatar || settings.opponentName || 'TA').slice(0, 1))
 const userInitial = computed(() => String(settings.userName || '我').slice(0, 1))
-const floatNudgeTexts = computed(() => {
-  const saved = Array.isArray(musicSettings.floatNudgeTexts) ? musicSettings.floatNudgeTexts : []
-  return saved.map((text) => String(text || '').trim()).filter(Boolean).slice(0, 4)
-})
 const floatOpacityStyle = computed(() => {
   const opacity = Math.min(1, Math.max(0.2, (Number(musicSettings.floatOpacity) || 92) / 100))
   return {
@@ -141,14 +135,6 @@ function seekFromPointer(event) {
   const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
   seekMusic(ratio * musicState.duration)
 }
-function showAvatarTalk(side) {
-  const lines = floatNudgeTexts.value.length ? floatNudgeTexts.value : ['拍了拍你']
-  avatarBubble.value = { side, text: lines[Math.floor(Math.random() * lines.length)] }
-  window.clearTimeout(avatarBubbleTimer)
-  avatarBubbleTimer = window.setTimeout(() => {
-    avatarBubble.value = { side: '', text: '' }
-  }, 2000)
-}
 function scrollActiveTrack() {
   nextTick(() => {
     listRef.value?.querySelector('.cen-p-track-item.active')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
@@ -182,7 +168,6 @@ onUnmounted(() => {
   window.removeEventListener('pointermove', moveDrag)
   window.removeEventListener('pointerup', stopDrag)
   window.removeEventListener('pointercancel', cancelDrag)
-  window.clearTimeout(avatarBubbleTimer)
 })
 
 defineExpose({ restoreFloat })
@@ -220,10 +205,10 @@ defineExpose({ restoreFloat })
           </button>
 
           <div class="cen-p-avatars">
-            <button class="cen-p-avatar-box" type="button" aria-label="和联系人互动" @click.stop="showAvatarTalk('contact')">
+            <span class="cen-p-avatar-box" aria-label="联系人头像">
               <img v-if="contactAvatar" :src="contactAvatar" alt="" />
               <span v-else class="cen-avatar-initial">{{ contactInitial }}</span>
-            </button>
+            </span>
             <div class="cen-heartbeat-zone" :class="{ paused: !musicState.playing }" aria-hidden="true">
               <svg viewBox="0 0 100 40" class="cen-beat-svg" preserveAspectRatio="none">
                 <path d="M0,20 L25,20 L32,5 L40,35 L48,-5 L55,20 L100,20" class="cen-beat-line" />
@@ -232,13 +217,13 @@ defineExpose({ restoreFloat })
                 <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
               </svg>
             </div>
-            <button class="cen-p-avatar-box" type="button" aria-label="和我的头像互动" @click.stop="showAvatarTalk('user')">
+            <span class="cen-p-avatar-box" aria-label="我的头像">
               <img v-if="userAvatar" :src="userAvatar" alt="" />
               <span v-else class="cen-avatar-initial">{{ userInitial }}</span>
-            </button>
+            </span>
           </div>
 
-          <div class="cen-p-bubble" :class="{ talking: avatarBubble.text }" :title="avatarBubble.text || playerBubble">{{ avatarBubble.text || playerBubble }}</div>
+          <div class="cen-p-bubble" :title="playerBubble">{{ playerBubble }}</div>
 
           <div ref="listRef" class="cen-p-tracklist">
             <button
@@ -305,7 +290,7 @@ defineExpose({ restoreFloat })
 .cen-panel-close:hover{opacity:1;background:rgba(255,255,255,.4)}
 .cen-panel-close svg{width:14px;height:14px;fill:currentColor}
 .cen-p-avatars{display:flex;align-items:center;justify-content:center;position:relative;margin-bottom:8px;padding:0 8px}
-.cen-p-avatar-box{position:relative;z-index:5;width:48px;height:48px;flex:none;padding:0;border:2px solid rgba(255,255,255,.92);border-radius:50%;background:rgba(200,200,200,.3);box-shadow:0 4px 10px rgba(0,0,0,.1);display:grid;place-items:center;overflow:visible;cursor:pointer;color:#596273;font-size:18px;font-weight:800}
+.cen-p-avatar-box{position:relative;z-index:5;width:48px;height:48px;flex:none;padding:0;border:2px solid rgba(255,255,255,.92);border-radius:50%;background:rgba(200,200,200,.3);box-shadow:0 4px 10px rgba(0,0,0,.1);display:grid;place-items:center;overflow:visible;cursor:default;color:#596273;font-size:18px;font-weight:800}
 .cen-p-avatar-box>img{width:100%;height:100%;object-fit:cover;border-radius:50%;display:block}
 .cen-avatar-initial{width:100%;height:100%;border-radius:50%;background:rgba(255,255,255,.35);display:grid;place-items:center}
 .cen-heartbeat-zone{position:relative;width:86px;height:36px;margin:0 11px;display:grid;place-items:center}
@@ -316,7 +301,7 @@ defineExpose({ restoreFloat })
 @keyframes cenLineFlow{from{stroke-dashoffset:200}to{stroke-dashoffset:0}}
 @keyframes cenHeartPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.15)}}
 .cen-p-bubble{flex:none;max-width:88%;margin:0 auto 7px;padding:6px 12px;border-radius:14px;background:rgba(255,255,255,.96);color:#4a4a4a;font-size:11px;font-weight:600;line-height:1.3;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 12px rgba(0,0,0,.05)}
-.cen-p-bubble.talking{background:rgba(255,255,255,.98);color:#303846}
+
 .cen-p-tracklist{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:1px 4px 2px 0;margin-bottom:6px}
 .cen-p-tracklist::-webkit-scrollbar{width:4px}
 .cen-p-tracklist::-webkit-scrollbar-thumb{border-radius:4px;background:rgba(255,255,255,.55)}

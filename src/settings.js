@@ -1,7 +1,7 @@
 import { reactive, watch } from 'vue'
 import { createDefaultChatToolSettings, normalizeChatToolSettings } from './chat-tools'
-import { createDefaultAiSettings, normalizeAiSettings } from './ai'
 import { createDefaultSplashSettings, normalizeSplashSettings } from './splash'
+import { TOAST_SKIN_IDS } from './theme/toast-skins'
 
 const STORAGE_KEY = 'zhengdu_custom_settings_v1'
 
@@ -22,8 +22,41 @@ export const CONTACT_AUTO_DEFAULTS = Object.freeze({
   contactHangupChanceRandom: false,
   momentsScheduledEnabled: false,
   momentsScheduledTime: '12:00',
+  momentsPostEnabled: true,
+  momentsPublishChance: 35,
+  momentsDailyMax: 2,
+  momentsMinInterval: 90,
+  momentsMaxInterval: 480,
+  momentsCooldownMinutes: 60,
   momentsCardMin: 8,
   momentsCardMax: 10,
+  momentsKaomojiChance: 20,
+  momentsEmojiChance: 20,
+  momentsStickerChance: 25,
+  momentsImageChance: 15,
+  momentsCommentMultiChance: 80,
+  momentsCommentMaxCards: 5,
+  momentsCommentStickerChance: 15,
+  momentsCommentImageChance: 15,
+  momentsCommentKaomojiChance: 15,
+  momentsCommentEmojiChance: 15,
+  momentsTaStickerChance: 0,
+  momentsTaStickerDelayMinSec: 2,
+  momentsTaStickerDelayMaxSec: 120,
+  momentsStickerReplyChance: 70,
+  momentsStickerReplyDelayMinSec: 1,
+  momentsStickerReplyDelayMaxSec: 60,
+  momentsLikeDelayMinSec: 2,
+  momentsLikeDelayMaxSec: 120,
+  momentsCommentDelayMinSec: 1,
+  momentsCommentDelayMaxSec: 60,
+  momentsReplyDelayMinSec: 1,
+  momentsReplyDelayMaxSec: 60,
+  momentsReplyAgainChance: 60,
+  momentsReplyAgainDelayMinSec: 1,
+  momentsReplyAgainDelayMaxSec: 60,
+  momentsReturnLikeChance: 35,
+  momentsCardGroupIds: [],
   momentsLikeDelay: 30,
   momentsLikeUnit: 'seconds',
   momentsCommentDelay: 60,
@@ -34,8 +67,15 @@ export const CONTACT_AUTO_DEFAULTS = Object.freeze({
   momentsFavoriteEnabled: false,
   momentsFavoriteChance: 50,
   momentsFavoriteRandom: false,
+  momentsPinChance: 15,
+  momentsPinChanceRandom: false,
   letterCardMax: 25,
   letterCardMin: 1,
+  letterDailyMax: 1,
+  letterStickerChance: 10,
+  letterPhotoChance: 5,
+  letterWriteMinInterval: 120,
+  letterWriteMaxInterval: 360,
   letterWriteChance: 100,
   letterWriteChanceRandom: false,
   letterReplyChance: 100,
@@ -58,6 +98,10 @@ export const CONTACT_AUTO_DEFAULTS = Object.freeze({
   kaomojiChanceRandom: false,
   quoteChance: 30,
   quoteChanceRandom: false,
+  recallChance: 15,
+  recallChanceRandom: false,
+  recallResendChance: 35,
+  recallResendChanceRandom: false,
   customCardChance: 80,
   customCardChanceRandom: false,
   systemCardChance: 20,
@@ -91,8 +135,6 @@ export const CONTACT_AUTO_DEFAULTS = Object.freeze({
   proactiveGiftChanceRandom: false,
   proactiveTransferChance: 10,
   proactiveTransferChanceRandom: false,
-  proactiveLocationChance: 10,
-  proactiveLocationChanceRandom: false,
   proactiveNudgeChance: 10,
   proactiveNudgeChanceRandom: false,
   proactiveCallChance: 10,
@@ -111,6 +153,59 @@ export const CONTACT_AUTO_DEFAULTS = Object.freeze({
   diaryQuoteCardMin: 3,
   diaryQuoteCardMax: 8,
   diaryMoodEnabled: true,
+  proactiveEnabled: true,
+  proactiveDnd: false,
+  proactiveLongInterval: false,
+  proactiveBadge: true,
+  proactiveByState: true,
+  proactiveGroupChance: 0,
+  proactiveSenseChance: 40,
+  proactiveFlashbackChance: 20,
+  forceOpenLetterOn: false,
+  forceOpenLetterChance: 20,
+  proactiveFavoriteChatChance: 10,
+  proactiveFavoriteMailChance: 10,
+  proactiveFavoriteFeedChance: 10,
+  proactiveFavoriteSendChance: 10,
+  callIndependent: false,
+  callAnswerChance: 70,
+  callBusyChance: 0,
+  callRingMinSeconds: 5,
+  callRingMaxSeconds: 15,
+  callMinMinutes: 1,
+  callMaxMinutes: 30,
+  callIncomingEnabled: true,
+  callIncomingMinMinutes: 60,
+  callIncomingMaxMinutes: 180,
+  callIncomingVideoChance: 30,
+  callResumeOnReload: true,
+  voiceGreetingEnabled: false,
+  voiceGreetingChance: 30,
+  voiceGreetingMin: 1,
+  voiceGreetingMax: 2,
+  miniVoiceEnabled: false,
+  miniVoiceChance: 15,
+  videoAutoVoice: true,
+  videoAutoTranscription: false,
+  videoHandsFree: false,
+  videoSyncLook: true,
+  videoFillerProbability: 20,
+  videoExpressionInterval: 30,
+  videoExpressionHoldSeconds: 10,
+  videoExpressionConnectChance: 60,
+  videoExpressionMessageChance: 50,
+  videoExpressionReplyChance: 50,
+  videoFootEnabled: false,
+  videoBubbleShape: 'follow',
+  videoAvatarShape: 'follow',
+  videoAvatarShow: 'on',
+  videoTimeShow: 'on',
+  videoRowDensity: 'cozy',
+  callBackground: '',
+  callBubbleCss: '',
+  callBubbleRadius: 18,
+  callBubblePadding: 10,
+  callBubbleOpacity: 100,
 })
 
 export const SITE_THEMES = [
@@ -189,9 +284,29 @@ export const DEFAULT_HOME_LAYOUT = [
   { id: 'ta-today-card', page: 1, x: 2, y: 1 },
   { id: 'avatarLib', page: 1, x: 0, y: 2 },
   { id: 'wishlist', page: 2, x: 0, y: 2 },
+  { id: 'worldSense', page: 2, x: 1, y: 2 },
+  { id: 'widgets', page: 2, x: 2, y: 2 },
+  { id: 'sticky', page: 0, x: 3, y: 3 },
   { id: 'music-widget', page: 1, x: 0, y: 4 },
   { id: 'photo-carousel-card', page: 2, x: 0, y: 0 },
 ]
+const OPTIONAL_HOME_WIDGET_IDS = new Set([
+  'wish-widget',
+  'photo-single-widget', 'polaroid-widget', 'week-calendar-widget', 'month-calendar-widget',
+  'clock-widget', 'countdown-widget', 'mail-widget', 'lyrics-widget',
+  'music-vinyl-wide', 'music-tv-wide', 'music-vinyl-square', 'music-disc-square',
+  'habit-widget', 'ledger-widget',
+  'music-mist-wide', 'clock-note-widget', 'photo-mini-widget', 'photo-trio-wide',
+  'weather-widget', 'days-photo-widget', 'couple-avatar-widget', 'couple-days-widget',
+  'couple-snow-widget', 'couple-album-widget',
+  'daily-note-mini', 'daily-note-wide', 'daily-note-large',
+  'moments-widget',
+  'clock-mini-widget', 'clock-calendar-wide', 'clock-calendar-large',
+  'memo-mini-widget', 'memo-wide-widget', 'photo-calendar-widget', 'diary-note-widget',
+  'week-avatar-widget', 'week-strip-widget', 'photo-halfmonth-widget',
+  'time-panel-widget', 'minimal-weather-time-widget',
+])
+
 export const defaultSettings = {
   siteTheme: 'echoes',
   siteFont: 'default',
@@ -214,6 +329,16 @@ export const defaultSettings = {
   photoCarouselHeight: 2,
   momentsBackground: '',
   momentsBackgroundOpacity: 100,
+  momentsTheme: 'white',
+  momentsThemeColor: '#ffffff',
+  momentsTextColor: '',
+  momentsMutedColor: '',
+  momentsName: '',
+  momentsAvatar: '',
+  momentsAvatarShape: 'circle',
+  momentsCoverFit: 'cover',
+  momentsCoverPosY: 50,
+  momentsDefaults: {},
   replyCards: [...DEFAULT_REPLY_CARDS],
   replyCardCountMin: 1,
   replyCardCountMax: 1,
@@ -222,6 +347,41 @@ export const defaultSettings = {
   momentsAutoPublishEnabled: false,
   momentsPublishChance: 35,
   momentsPublishChanceRandom: false,
+  momentsDailyMax: 2,
+  momentsCooldownMinutes: 60,
+  momentsCardMin: 8,
+  momentsCardMax: 10,
+  momentsKaomojiChance: 20,
+  momentsEmojiChance: 20,
+  momentsStickerChance: 25,
+  momentsImageChance: 15,
+  momentsCommentChance: 70,
+  momentsCommentMultiChance: 80,
+  momentsCommentMaxCards: 5,
+  momentsCommentStickerChance: 15,
+  momentsCommentImageChance: 15,
+  momentsCommentKaomojiChance: 15,
+  momentsCommentEmojiChance: 15,
+  momentsTaStickerChance: 0,
+  momentsTaStickerDelayMinSec: 2,
+  momentsTaStickerDelayMaxSec: 120,
+  momentsStickerReplyChance: 70,
+  momentsStickerReplyDelayMinSec: 1,
+  momentsStickerReplyDelayMaxSec: 60,
+  momentsLikeChance: 60,
+  momentsLikeDelayMinSec: 2,
+  momentsLikeDelayMaxSec: 120,
+  momentsCommentDelayMinSec: 1,
+  momentsCommentDelayMaxSec: 60,
+  momentsReplyChance: 60,
+  momentsReplyDelayMinSec: 1,
+  momentsReplyDelayMaxSec: 60,
+  momentsReplyAgainChance: 60,
+  momentsReplyAgainDelayMinSec: 1,
+  momentsReplyAgainDelayMaxSec: 60,
+  momentsReturnLikeChance: 35,
+  momentsFavoriteChance: 10,
+  momentsDictionaryEnabled: false,
   allowContactsMutualComments: false,
   randomInterval: false,
   minInterval: 5,
@@ -230,6 +390,11 @@ export const defaultSettings = {
   replyDelayMaxSeconds: 7,
   typingIndicatorText: '正在挑选字卡',
   enterForNewline: false,
+  allowMessageDelete: true,
+  mergeTextImage: false,
+  chatShortcutScope: 'chat',
+  chatShortcutStyle: 'bar',
+  chatShortcutSize: 'medium',
   customNudgeSymbols: [],
   customDiaryMoods: [],
   customNudgeTexts: [],
@@ -252,10 +417,10 @@ export const defaultSettings = {
   momentsNotifications: true,
   customAppIcons: {},
   appIconTheme: 'default',
+  appIconRadius: 20,
   customIconThemes: [],
   contactAutoSettings: {},
   chatTools: createDefaultChatToolSettings(),
-  ai: createDefaultAiSettings(),
   ...createDefaultSplashSettings(),
   themeTextColor: '',
   themeAppIconColor: '',
@@ -265,6 +430,8 @@ export const defaultSettings = {
   contactAvatarFrameSkin: 'none',
   avatarFrameSkin: 'none',
   transferCardSkin: 'follow',
+  toastSkin: 'default',
+  giftCardVersion: 'new',
   statusBubbleSkin: 'follow',
   userAvatarFrameOffsetX: 0,
   userAvatarFrameOffsetY: 0,
@@ -306,6 +473,7 @@ export const defaultSettings = {
   systemLockedCardGroups: [],
   systemDeletedCardGroups: [],
   systemHiddenCardIds: [],
+  systemDisabledCardIds: [],
   systemCardEdits: {},
   systemCustomCards: [],
 }
@@ -334,6 +502,16 @@ function normalizeCardSize(value, fallback) {
   return `${Number(match[1])}x${Number(match[2])}`
 }
 
+function normalizeLayoutPage(value, fallback) {
+  const page = Math.floor(Number(value))
+  return Number.isFinite(page) && page >= 0 ? page : fallback
+}
+function normalizeLayoutSize(item) {
+  const w = Math.floor(Number(item?.w))
+  const h = Math.floor(Number(item?.h))
+  return w >= 1 && w <= 4 && h >= 1 && h <= 8 ? { w, h } : {}
+}
+
 function normalizeHomeLayout(savedLayout) {
   const savedById = new Map(
     (Array.isArray(savedLayout) ? savedLayout : [])
@@ -347,9 +525,10 @@ function normalizeHomeLayout(savedLayout) {
     const legacyWishlistPage = defaultItem.id === 'wishlist' && Number(saved.page) === 1 && Number(saved.x) === 1 && Number(saved.y) === 2
     return {
       id: defaultItem.id,
-      page: legacyWishlistPage ? 2 : clampNumber(saved.page, 0, 2, defaultItem.page),
+      page: legacyWishlistPage ? 2 : normalizeLayoutPage(saved.page, defaultItem.page),
       x: clampNumber(saved.x, 0, 3, defaultItem.x),
       y: clampNumber(saved.y, 0, 7, defaultItem.y),
+      ...normalizeLayoutSize(saved),
     }
   })
   const defaultIds = new Set(DEFAULT_HOME_LAYOUT.map((item) => item.id))
@@ -358,9 +537,20 @@ function normalizeHomeLayout(savedLayout) {
     const legacyWidgetPage = Number(optionalWidget.page) === 1 && Number(optionalWidget.x) === 2 && Number(optionalWidget.y) === 2
     normalized.push({
       id: 'wish-widget',
-      page: legacyWidgetPage ? 2 : clampNumber(optionalWidget.page, 0, 2, 2),
+      page: legacyWidgetPage ? 2 : normalizeLayoutPage(optionalWidget.page, 2),
       x: legacyWidgetPage ? 1 : clampNumber(optionalWidget.x, 0, 3, 1),
       y: legacyWidgetPage ? 2 : clampNumber(optionalWidget.y, 0, 7, 2),
+      ...normalizeLayoutSize(optionalWidget),
+    })
+  }
+  for (const [id, savedItem] of savedById) {
+    if (defaultIds.has(id) || id === 'wish-widget' || !OPTIONAL_HOME_WIDGET_IDS.has(id)) continue
+    normalized.push({
+      id,
+      page: normalizeLayoutPage(savedItem.page, 2),
+      x: clampNumber(savedItem.x, 0, 3, 1),
+      y: clampNumber(savedItem.y, 0, 7, 2),
+      ...normalizeLayoutSize(savedItem),
     })
   }
   return normalized
@@ -425,7 +615,7 @@ function normalize(saved = {}) {
   )
   return {
     siteTheme: SITE_THEMES.some((theme) => theme.id === saved.siteTheme) ? saved.siteTheme : 'echoes',
-    siteFont: ['default', 'pixel', 'custom'].includes(saved.siteFont) ? saved.siteFont : 'default',
+    siteFont: ['default', 'lixia', 'pixel', 'insomnia', 'bulin', 'zhaohua', 'lemi', 'custom'].includes(saved.siteFont) ? saved.siteFont : 'default',
     customFontUrl: String(saved.customFontUrl ?? '').trim(),
     customFontFamily: String(saved.customFontFamily ?? 'ZhengduCustomFont').trim().slice(0, 80) || 'ZhengduCustomFont',
     customFontPresets: (Array.isArray(saved.customFontPresets) ? saved.customFontPresets : [])
@@ -466,6 +656,21 @@ function normalize(saved = {}) {
     momentsBackground:
       typeof saved.momentsBackground === 'string' ? saved.momentsBackground : '',
     momentsBackgroundOpacity: 100,
+    momentsTheme: ['white', 'black', 'custom'].includes(saved.momentsTheme) ? saved.momentsTheme : 'white',
+    momentsThemeColor: normalizeHexColor(saved.momentsThemeColor) || defaultSettings.momentsThemeColor,
+    momentsTextColor: normalizeHexColor(saved.momentsTextColor) || '',
+    momentsMutedColor: normalizeHexColor(saved.momentsMutedColor) || '',
+    momentsName: typeof saved.momentsName === 'string' ? saved.momentsName.slice(0, 24) : '',
+    momentsAvatar: typeof saved.momentsAvatar === 'string' ? saved.momentsAvatar : '',
+    momentsAvatarShape: ['circle', 'rounded', 'square'].includes(saved.momentsAvatarShape)
+      ? saved.momentsAvatarShape
+      : 'circle',
+    momentsCoverFit: saved.momentsCoverFit === 'contain' ? 'contain' : 'cover',
+    momentsCoverPosY: clampNumber(saved.momentsCoverPosY, 0, 100, 50),
+    momentsDefaults:
+      saved.momentsDefaults && typeof saved.momentsDefaults === 'object' && !Array.isArray(saved.momentsDefaults)
+        ? { ...saved.momentsDefaults }
+        : {},
     replyCards: cards.length ? cards : [...DEFAULT_REPLY_CARDS],
     replyCardCountMin,
     replyCardCountMax,
@@ -474,6 +679,41 @@ function normalize(saved = {}) {
     momentsAutoPublishEnabled: Boolean(saved.momentsAutoPublishEnabled),
     momentsPublishChance: clampNumber(saved.momentsPublishChance, 0, 100, 35),
     momentsPublishChanceRandom: Boolean(saved.momentsPublishChanceRandom),
+    momentsDailyMax: clampNumber(saved.momentsDailyMax, 0, 99, defaultSettings.momentsDailyMax),
+    momentsCooldownMinutes: clampNumber(saved.momentsCooldownMinutes, 0, 1440, defaultSettings.momentsCooldownMinutes),
+    momentsCardMin: clampNumber(saved.momentsCardMin, 1, 99, defaultSettings.momentsCardMin),
+    momentsCardMax: clampNumber(saved.momentsCardMax, 1, 99, defaultSettings.momentsCardMax),
+    momentsKaomojiChance: clampNumber(saved.momentsKaomojiChance, 0, 100, defaultSettings.momentsKaomojiChance),
+    momentsEmojiChance: clampNumber(saved.momentsEmojiChance, 0, 100, defaultSettings.momentsEmojiChance),
+    momentsStickerChance: clampNumber(saved.momentsStickerChance, 0, 100, defaultSettings.momentsStickerChance),
+    momentsImageChance: clampNumber(saved.momentsImageChance, 0, 100, defaultSettings.momentsImageChance),
+    momentsCommentChance: clampNumber(saved.momentsCommentChance, 0, 100, defaultSettings.momentsCommentChance),
+    momentsCommentMultiChance: clampNumber(saved.momentsCommentMultiChance, 0, 100, defaultSettings.momentsCommentMultiChance),
+    momentsCommentMaxCards: clampNumber(saved.momentsCommentMaxCards, 1, 20, defaultSettings.momentsCommentMaxCards),
+    momentsCommentStickerChance: clampNumber(saved.momentsCommentStickerChance, 0, 100, defaultSettings.momentsCommentStickerChance),
+    momentsCommentImageChance: clampNumber(saved.momentsCommentImageChance, 0, 100, defaultSettings.momentsCommentImageChance),
+    momentsCommentKaomojiChance: clampNumber(saved.momentsCommentKaomojiChance, 0, 100, defaultSettings.momentsCommentKaomojiChance),
+    momentsCommentEmojiChance: clampNumber(saved.momentsCommentEmojiChance, 0, 100, defaultSettings.momentsCommentEmojiChance),
+    momentsTaStickerChance: clampNumber(saved.momentsTaStickerChance, 0, 100, defaultSettings.momentsTaStickerChance),
+    momentsTaStickerDelayMinSec: clampNumber(saved.momentsTaStickerDelayMinSec, 1, 3600, defaultSettings.momentsTaStickerDelayMinSec),
+    momentsTaStickerDelayMaxSec: clampNumber(saved.momentsTaStickerDelayMaxSec, 1, 3600, defaultSettings.momentsTaStickerDelayMaxSec),
+    momentsStickerReplyChance: clampNumber(saved.momentsStickerReplyChance, 0, 100, defaultSettings.momentsStickerReplyChance),
+    momentsStickerReplyDelayMinSec: clampNumber(saved.momentsStickerReplyDelayMinSec, 1, 3600, defaultSettings.momentsStickerReplyDelayMinSec),
+    momentsStickerReplyDelayMaxSec: clampNumber(saved.momentsStickerReplyDelayMaxSec, 1, 3600, defaultSettings.momentsStickerReplyDelayMaxSec),
+    momentsLikeChance: clampNumber(saved.momentsLikeChance, 0, 100, defaultSettings.momentsLikeChance),
+    momentsLikeDelayMinSec: clampNumber(saved.momentsLikeDelayMinSec, 1, 3600, defaultSettings.momentsLikeDelayMinSec),
+    momentsLikeDelayMaxSec: clampNumber(saved.momentsLikeDelayMaxSec, 1, 3600, defaultSettings.momentsLikeDelayMaxSec),
+    momentsCommentDelayMinSec: clampNumber(saved.momentsCommentDelayMinSec, 1, 3600, defaultSettings.momentsCommentDelayMinSec),
+    momentsCommentDelayMaxSec: clampNumber(saved.momentsCommentDelayMaxSec, 1, 3600, defaultSettings.momentsCommentDelayMaxSec),
+    momentsReplyChance: clampNumber(saved.momentsReplyChance, 0, 100, defaultSettings.momentsReplyChance),
+    momentsReplyDelayMinSec: clampNumber(saved.momentsReplyDelayMinSec, 1, 3600, defaultSettings.momentsReplyDelayMinSec),
+    momentsReplyDelayMaxSec: clampNumber(saved.momentsReplyDelayMaxSec, 1, 3600, defaultSettings.momentsReplyDelayMaxSec),
+    momentsReplyAgainChance: clampNumber(saved.momentsReplyAgainChance, 0, 100, defaultSettings.momentsReplyAgainChance),
+    momentsReplyAgainDelayMinSec: clampNumber(saved.momentsReplyAgainDelayMinSec, 1, 3600, defaultSettings.momentsReplyAgainDelayMinSec),
+    momentsReplyAgainDelayMaxSec: clampNumber(saved.momentsReplyAgainDelayMaxSec, 1, 3600, defaultSettings.momentsReplyAgainDelayMaxSec),
+    momentsReturnLikeChance: clampNumber(saved.momentsReturnLikeChance, 0, 100, defaultSettings.momentsReturnLikeChance),
+    momentsFavoriteChance: clampNumber(saved.momentsFavoriteChance, 0, 100, defaultSettings.momentsFavoriteChance),
+    momentsDictionaryEnabled: saved.momentsDictionaryEnabled === true,
     allowContactsMutualComments: Boolean(saved.allowContactsMutualComments),
     randomInterval: Boolean(saved.randomInterval),
     minInterval: clampNumber(saved.minInterval, 1, 1440, defaultSettings.minInterval),
@@ -494,6 +734,11 @@ function normalize(saved = {}) {
       String(saved.typingIndicatorText ?? defaultSettings.typingIndicatorText).trim() ||
       defaultSettings.typingIndicatorText,
     enterForNewline: Boolean(saved.enterForNewline),
+    allowMessageDelete: saved.allowMessageDelete !== false,
+    mergeTextImage: saved.mergeTextImage === true,
+    chatShortcutScope: saved.chatShortcutScope === 'all' ? 'all' : 'chat',
+    chatShortcutStyle: saved.chatShortcutStyle === 'dot' ? 'dot' : 'bar',
+    chatShortcutSize: ['small', 'medium', 'large'].includes(saved.chatShortcutSize) ? saved.chatShortcutSize : 'medium',
     customNudgeSymbols,
     customDiaryMoods: [
       ...new Set(
@@ -564,14 +809,19 @@ function normalize(saved = {}) {
     customIconThemes,
     contactAutoSettings:
       saved.contactAutoSettings && typeof saved.contactAutoSettings === 'object'
-        ? saved.contactAutoSettings
+        ? Object.fromEntries(
+            Object.entries(saved.contactAutoSettings).map(([id, value]) => [
+              id,
+              { ...CONTACT_AUTO_DEFAULTS, ...(value && typeof value === 'object' ? value : {}) },
+            ])
+          )
         : {},
     chatTools: normalizeChatToolSettings(saved.chatTools),
-    ai: normalizeAiSettings(saved.ai),
     ...splashSettings,
     appIconTheme: validIconThemeIds.includes(saved.appIconTheme)
       ? saved.appIconTheme
       : defaultSettings.appIconTheme,
+    appIconRadius: clampNumber(saved.appIconRadius, 0, 50, defaultSettings.appIconRadius),
     themeTextColor: normalizeHexColor(saved.themeTextColor),
     themeAppIconColor: normalizeHexColor(saved.themeAppIconColor),
     themeDockColor: normalizeHexColor(saved.themeDockColor),
@@ -580,6 +830,8 @@ function normalize(saved = {}) {
     contactAvatarFrameSkin: String(saved.contactAvatarFrameSkin ?? legacyAvatarFrameSkin),
     avatarFrameSkin: legacyAvatarFrameSkin,
     transferCardSkin: (['follow', 'seal', 'mono', 'maotaotao'].includes(saved.transferCardSkin) || SITE_THEMES.some((theme) => 'theme-' + theme.id === saved.transferCardSkin)) ? saved.transferCardSkin : 'follow',
+    toastSkin: TOAST_SKIN_IDS.includes(saved.toastSkin) ? saved.toastSkin : 'default',
+    giftCardVersion: saved.giftCardVersion === 'old' ? 'old' : 'new',
     statusBubbleSkin: ['follow', 'seal', 'mono', 'maotaotao'].includes(saved.statusBubbleSkin) ? saved.statusBubbleSkin : 'follow',
     userAvatarFrameOffsetX: clampNumber(saved.userAvatarFrameOffsetX, -80, 80, 0),
     userAvatarFrameOffsetY: clampNumber(saved.userAvatarFrameOffsetY, -80, 80, 0),
@@ -673,6 +925,14 @@ function normalize(saved = {}) {
           .filter(Boolean)
       ),
     ],
+
+    systemDisabledCardIds: [
+      ...new Set(
+        (Array.isArray(saved.systemDisabledCardIds) ? saved.systemDisabledCardIds : [])
+          .map((id) => String(id || '').trim())
+          .filter(Boolean)
+      ),
+    ],
     systemCardEdits:
       saved.systemCardEdits && typeof saved.systemCardEdits === 'object'
         ? Object.fromEntries(
@@ -687,6 +947,7 @@ function normalize(saved = {}) {
         categoryKey: String(card?.categoryKey || 'main').trim() || 'main',
         groupIndex: Math.max(0, Math.round(Number(card?.groupIndex) || 0)),
         text: String(card?.text || '').trim(),
+        off: card?.off === true,
       }))
       .filter((card) => card.id && card.text),
   }

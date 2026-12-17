@@ -1,11 +1,29 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { chatState, contactDisplayName } from '../chat'
+import { chatState, contactDisplayName, primaryContact, sendOutgoing } from '../chat'
 import { settings } from '../settings'
 import { imageFileToDataUrl } from '../image-utils'
+import SafeImage from '../components/SafeImage.vue'
+import {
+  MARKET_CATEGORIES,
+  MARKET_CATEGORY_COLORS,
+  MARKET_CATEGORY_ICONS,
+  claimGiftBoxEntry,
+  deleteMarketGood,
+  isInMarketWishlist,
+  removeMarketWishlist,
+  toggleMarketWishlist,
+  marketCatalog,
+  marketState,
+  recordGiftBox,
+  removeGiftBoxEntry,
+  restoreDefaultMarketGoods,
+  saveMarketGood,
+} from '../market-store'
 import {
   WISHLIST_COMPLETION_MESSAGE,
   acceptWishOrder,
+  addRandomWishlistItemByContact,
   addWishlistItem,
   clearWishOrderFocus,
   completeWishOrder,
@@ -20,8 +38,7 @@ import {
   wishlistState,
   wishlistStats,
 } from '../wishlist'
-
-const activeTab = ref('items')
+const activeTab = ref('shop')
 const orderFilter = ref('all')
 const itemEditorOpen = ref(false)
 const editingItemId = ref('')
@@ -34,9 +51,25 @@ const completionOpen = ref(false)
 const notice = ref('')
 let noticeTimer = null
 
+const marketCategory = ref('全部')
+const marketSearch = ref('')
+const marketManage = ref(false)
+const checkoutGift = ref(null)
+const checkoutWish = ref('')
+const checkoutRecipientId = ref('')
+const goodEditorOpen = ref(false)
+const editingMarketGoodId = ref('')
+const goodDraft = ref(emptyGoodDraft())
+const goodImageInput = ref(null)
+const boxTab = ref('in')
+const wishlistOwnerTab = ref('me')
+
 const itemDraft = ref(emptyItemDraft())
 const contacts = computed(() => Array.isArray(chatState.contacts) ? chatState.contacts : [])
 const items = computed(() => wishlistState.items)
+const myWishlist = computed(() => marketState.wishlist.filter((entry) => entry.addedBy !== 'contact'))
+const contactWishlist = computed(() => marketState.wishlist.filter((entry) => entry.addedBy === 'contact'))
+const currentWishlist = computed(() => wishlistOwnerTab.value === 'contact' ? contactWishlist.value : myWishlist.value)
 const orders = computed(() => wishlistState.orders)
 const selectedOrder = computed(() => orders.value.find((order) => order.id === selectedOrderId.value) || null)
 const filteredOrders = computed(() => {
@@ -44,10 +77,56 @@ const filteredOrders = computed(() => {
   return orders.value.filter((order) => order.status === orderFilter.value)
 })
 const tabs = [
-  { id: 'items', label: '物品' },
-  { id: 'orders', label: '订单' },
+  { id: 'shop', label: '商城' },
+  { id: 'wishlist', label: '心愿单' },
   { id: 'tickets', label: '票夹' },
+  { id: 'giftbox', label: '心意柜' },
 ]
+const shopCategories = computed(() => ['全部', '我的心愿', ...MARKET_CATEGORIES])
+const wishShopItems = computed(() => wishlistState.items.map((item) => ({
+  id: `wish:${item.id}`,
+  wishId: item.id,
+  source: 'wishlist',
+  name: item.name,
+  emoji: item.emoji || '✦',
+  img: !item.noImage && item.image ? item.image : '',
+  price: Math.max(0, Number(item.price) || 0),
+  cat: '我的心愿',
+  wish: item.wish || (item.exclusiveContactId ? '限定联系人可送' : '直接送出这份心愿'),
+  limit: item.limit,
+  exclusiveContactId: item.exclusiveContactId || '',
+  marketGiftId: item.marketGiftId || '',
+})))
+const combinedShopItems = computed(() => [
+  ...wishShopItems.value,
+  ...marketCatalog.value.map((gift) => ({ ...gift, source: 'market' })),
+])
+const filteredShopItems = computed(() => {
+  const keyword = marketSearch.value.trim().toLowerCase()
+  return combinedShopItems.value.filter((gift) => {
+    if (keyword) return `${gift.name} ${gift.wish || ''} ${gift.cat || ''}`.toLowerCase().includes(keyword)
+    return marketCategory.value === '全部' || gift.cat === marketCategory.value
+  })
+})
+const checkoutRecipient = computed(() =>
+  contacts.value.find((contact) => contact.id === checkoutRecipientId.value) || contacts.value[0] || null
+)
+const checkoutRecipientName = computed(() => checkoutRecipient.value ? contactDisplayName(checkoutRecipient.value) : 'TA')
+const boxLists = computed(() => ({
+  in: marketState.box.filter((item) => item.side === 'in'),
+  out: marketState.box.filter((item) => item.side === 'out'),
+  self: marketState.box.filter((item) => item.side === 'self'),
+}))
+const currentBoxList = computed(() => boxLists.value[boxTab.value] || [])
+const marketStats = computed(() => ({
+  in: boxLists.value.in.length,
+  out: boxLists.value.out.length,
+  self: boxLists.value.self.length,
+}))
+const hasRestorableGoods = computed(() =>
+  marketState.deletedDefaults.length > 0 ||
+  marketState.customGoods.some((item) => marketCatalog.value.some((base) => base.id === item.id && base.isDefault))
+)
 const filters = [
   { id: 'all', label: '全部' },
   { id: 'pending', label: '待处理' },
@@ -65,6 +144,177 @@ function emptyItemDraft() {
     noImage: true,
     exclusiveContactId: '',
   }
+}
+function emptyGoodDraft() {
+  return { name: '', emoji: '🎁', price: '', cat: '关怀', wish: '', img: '' }
+}
+function colorOf(category) {
+  return MARKET_CATEGORY_COLORS[category] || '#f2f2f5'
+}
+function iconOf(category) {
+  return category === '全部' ? '🎁' : (MARKET_CATEGORY_ICONS[category] || '🎁')
+}
+function defaultRecipientId() {
+  if (chatState.activeId && contacts.value.some((contact) => contact.id === chatState.activeId)) return chatState.activeId
+  return primaryContact()?.id || contacts.value[0]?.id || ''
+}
+function marketGiftInWishlist(gift) {
+  return isInMarketWishlist(gift, 'me')
+}
+
+function openGiftCheckout(gift) {
+  if (!gift) return
+  checkoutGift.value = { ...gift }
+  checkoutWish.value = gift.wish || '心意'
+  checkoutRecipientId.value = defaultRecipientId()
+}
+function onShopCardClick(gift) {
+  if (!gift) return
+  if (gift.source === 'wishlist') {
+    if (marketManage.value) openWishlistItemEditor(gift)
+    else openGiftCheckout(gift)
+    return
+  }
+  if (marketManage.value) openGoodEditor(gift)
+  else openGiftCheckout(gift)
+}
+function closeCheckout() {
+  checkoutGift.value = null
+}
+function toggleShopWishlist(gift) {
+  const added = toggleMarketWishlist(gift, 'me')
+  showNotice(added ? '已加入心愿单' : '已从心愿单移除')
+  return added
+}
+function toggleCheckoutWishlist() {
+  const gift = checkoutGift.value
+  if (!gift) return
+  const added = toggleMarketWishlist(gift, 'me')
+  showNotice(added ? '已加入心愿单' : '已从心愿单移除')
+}
+function removeUnifiedWish(entry) {
+  if (!entry) return
+  removeMarketWishlist(entry)
+  showNotice('已从心愿单移除')
+}
+function sendCheckoutGift() {
+  const gift = checkoutGift.value
+  const contact = checkoutRecipient.value
+  if (!gift || !contact) {
+    showNotice('请先在聊天里添加联系人')
+    return
+  }
+  const wish = checkoutWish.value.trim() || gift.wish || '心意'
+  const entry = recordGiftBox(gift, 'out', wish, contact.id)
+  const sent = sendOutgoing({
+    type: 'gift',
+    text: gift.name,
+    giftName: gift.name,
+    giftWish: wish,
+    note: wish,
+    giftEmoji: gift.emoji || (gift.source === 'wishlist' ? '✨' : '🎁'),
+    giftImg: gift.img || '',
+    giftPrice: Math.max(0, Number(gift.price) || 0),
+    giftCat: gift.cat || '关怀',
+    giftSelf: false,
+    giftStatus: 'accepted',
+    giftBoxId: entry?.id || '',
+    giftRecipientId: contact.id,
+    giftRecipientName: contactDisplayName(contact),
+    giftSourceGroup: gift.source === 'wishlist' ? '我想要这个！ · 我的心愿' : `我想要这个！ · ${gift.cat || '礼物'}`,
+  }, { targetKind: 'contact', targetId: contact.id })
+  if (!sent) {
+    if (entry) removeGiftBoxEntry(entry.id)
+    showNotice('发送失败，请重试')
+    return
+  }
+  closeCheckout()
+  showNotice(`已送给 ${contactDisplayName(contact)}，聊天里同步出现礼物卡片`)
+}
+function openWishlistItemEditor(gift) {
+  const item = wishlistState.items.find((entry) => entry.id === (gift?.wishId || gift?.id))
+  if (item) openItemEditor(item)
+}
+function openGoodEditor(gift = null) {
+  if (gift?.source === 'wishlist') return
+  const marketGift = gift ? (marketCatalog.value.find((entry) => entry.id === gift.id) || gift) : null
+  editingMarketGoodId.value = marketGift?.id || ''
+  goodDraft.value = marketGift ? {
+    name: marketGift.name || '',
+    emoji: marketGift.emoji || '🎁',
+    price: String(marketGift.price ?? ''),
+    cat: marketGift.cat || '关怀',
+    wish: marketGift.wish || '',
+    img: marketGift.img || '',
+  } : emptyGoodDraft()
+  goodEditorOpen.value = true
+  marketManage.value = false
+}
+function closeGoodEditor() {
+  goodEditorOpen.value = false
+  editingMarketGoodId.value = ''
+}
+function pickGoodImage() {
+  goodImageInput.value?.click()
+}
+async function onGoodImage(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  try {
+    const src = await imageFileToDataUrl(file, 720, 0.84)
+    if (src) goodDraft.value.img = src
+  } catch {
+    showNotice('图片读取失败，请换一张图片')
+  }
+}
+function saveGood() {
+  const name = goodDraft.value.name.trim()
+  if (!name) {
+    showNotice('先填写商品名称')
+    return
+  }
+  const saved = saveMarketGood({
+    name,
+    emoji: goodDraft.value.emoji.trim() || '🎁',
+    price: Math.max(0, Number(goodDraft.value.price) || 0),
+    cat: goodDraft.value.cat || '关怀',
+    wish: goodDraft.value.wish.trim() || '送给你',
+    img: goodDraft.value.img,
+  }, editingMarketGoodId.value)
+  if (!saved) {
+    showNotice('保存失败，请重试')
+    return
+  }
+  closeGoodEditor()
+  showNotice('商品已保存')
+}
+function removeGood(gift) {
+  if (!gift || gift.source === 'wishlist') return
+  if (!window.confirm(`删除商品“${gift.name}”？`)) return
+  deleteMarketGood(gift.id)
+  showNotice('商品已删除')
+}
+function restoreGoods() {
+  if (!window.confirm('恢复默认商品？自定义商品会保留。')) return
+  restoreDefaultMarketGoods()
+  marketManage.value = false
+  showNotice('已恢复默认商品')
+}
+function claimBoxGift(entry) {
+  if (!entry || entry.claimed) return
+  if (claimGiftBoxEntry(entry.id)) showNotice('已领取这份礼物')
+}
+function boxLabel(entry) {
+  const contact = entry.contactId ? contacts.value.find((item) => item.id === entry.contactId) : primaryContact()
+  const name = contact ? contactDisplayName(contact) : 'TA'
+  if (entry.side === 'in') return `${name} 送我`
+  if (entry.side === 'self') return `${name} 自己买的`
+  return `我 送 ${name}`
+}
+function formatBoxTime(tm) {
+  const d = new Date(Number(tm) || Date.now())
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 function showNotice(text) {
   notice.value = String(text || '')
@@ -182,7 +432,7 @@ function handleFocusedOrder() {
   if (!id) return
   const order = orders.value.find((item) => item.id === id)
   if (order) {
-    activeTab.value = 'orders'
+    activeTab.value = 'tickets'
     openReceipt(order)
   }
   clearWishOrderFocus()
@@ -203,14 +453,15 @@ function syncWidgetLayout(enabled) {
     settings.homeLayout = settings.homeLayout.filter((item) => item.id !== 'wish-widget')
   }
 }
-function makeTestOrder() {
-  const order = createContactOrder({ source: 'manual' })
-  if (!order) {
-    showNotice('请先添加至少一个愿望')
+function makeTestWishAdd() {
+  const result = addRandomWishlistItemByContact(wishlistState.preferredContactId || '')
+  if (!result) {
+    showNotice('所有物品都已经在心愿单里了')
     return
   }
-  openReceipt(order)
-  clearWishOrderFocus()
+  activeTab.value = 'wishlist'
+  wishlistOwnerTab.value = 'contact'
+  showNotice(`${result.contactName} 把「${result.item.name}」加入了心愿单`)
 }
 function handleWishOrderEvent(event) {
   const id = String(event?.detail?.id || '')
@@ -220,8 +471,10 @@ function handleWishOrderEvent(event) {
   clearWishOrderFocus()
 }
 
-watch(() => wishlistState.widgetEnabled, syncWidgetLayout, { immediate: true })
-onMounted(() => { handleFocusedOrder(); window.addEventListener('zhengdu:wish-order', handleWishOrderEvent) })
+onMounted(() => {
+  handleFocusedOrder()
+  window.addEventListener('zhengdu:wish-order', handleWishOrderEvent)
+})
 onUnmounted(() => { window.clearTimeout(noticeTimer); window.removeEventListener('zhengdu:wish-order', handleWishOrderEvent) })
 </script>
 
@@ -229,89 +482,120 @@ onUnmounted(() => { window.clearTimeout(noticeTimer); window.removeEventListener
   <section class="wish-app">
     <header class="wish-app-head">
       <div>
-        <span class="wish-kicker">WISH LIST</span>
+        <span class="wish-kicker">WISH LIST &amp; MARKET</span>
         <h1>我想要这个！</h1>
-        <p>{{ items.length }} 个愿望 · {{ wishlistStats.pending }} 张新订单</p>
+        <p>{{ items.length }} 个心愿 · {{ marketCatalog.length }} 件好物</p>
       </div>
-      <button class="wish-settings-button" type="button" aria-label="许愿设置" title="许愿设置" @click="activeTab = 'settings'">⚙</button>
     </header>
+
+    <nav class="wish-top-tabs" aria-label="我想要这个 APP 导航">
+      <button v-for="tab in tabs" :key="tab.id" type="button" :class="{ active: activeTab === tab.id }" @click="activeTab = tab.id">{{ tab.label }}</button>
+    </nav>
 
     <div v-if="notice" class="wish-notice">{{ notice }}</div>
 
-    <template v-if="activeTab === 'items'">
-      <div class="wish-summary">
-        <div><span>新订单</span><strong>{{ wishlistStats.pending }}</strong></div>
-        <div><span>待完成</span><strong>{{ wishlistStats.accepted }}</strong></div>
-        <div><span>票夹</span><strong>{{ wishlistStats.total }}</strong></div>
+    <template v-if="activeTab === 'shop'">
+      <div class="wish-shop-head">
+        <div class="wish-shop-copy">
+          <span>WISH &amp; MARKET</span>
+          <strong>商城</strong>
+          <small>「我想要这个！」里的物品也已经加入商城，可以直接送出</small>
+        </div>
+        <div class="wish-shop-actions">
+          <button class="primary" type="button" @click="openItemEditor()">＋ 添加愿望</button>
+          <button type="button" @click="openGoodEditor(null)">＋ 上传商品</button>
+          <button type="button" @click="marketManage = !marketManage">{{ marketManage ? '完成管理' : '管理' }}</button>
+          <button v-if="marketManage && hasRestorableGoods" type="button" @click="restoreGoods">恢复默认</button>
+        </div>
       </div>
-      <div class="wish-item-grid">
+
+      <div class="market-cats" role="tablist" aria-label="商城分类">
         <button
-          v-for="item in items"
-          :key="item.id"
-          class="wish-item-card"
+          v-for="category in shopCategories"
+          :key="category"
+          class="market-cat"
+          :class="{ sel: marketCategory === category && !marketSearch.trim() }"
           type="button"
-          @click="openItemEditor(item)"
+          @click="marketCategory = category; marketSearch = ''"
         >
-          <span class="wish-item-image">
-            <img v-if="!item.noImage && item.image" :src="item.image" alt="" />
-            <span v-else class="wish-item-placeholder">✦</span>
-          </span>
-          <span class="wish-item-copy">
-            <strong>{{ item.name }}</strong>
-            <small>{{ formatWishPrice(item.price) }} · 限购 {{ item.limit }}</small>
-            <em v-if="item.exclusiveContactId">限定联系人</em>
-          </span>
-          <span class="wish-edit-mark">编辑</span>
-        </button>
-        <button class="wish-add-card" type="button" @click="openItemEditor()">
-          <span>＋</span>
-          <strong>添加愿望</strong>
-          <small>自定义图片、价格和限购</small>
+          <span class="market-cat-ico" :style="{ background: colorOf(category) }">{{ iconOf(category) }}</span>
+          <span class="market-cat-name">{{ category }}</span>
         </button>
       </div>
-    </template>
 
-    <template v-else-if="activeTab === 'orders'">
-      <div class="wish-filter-row">
-        <button
-          v-for="filter in filters"
-          :key="filter.id"
-          type="button"
-          :class="{ active: orderFilter === filter.id }"
-          @click="orderFilter = filter.id"
-        >{{ filter.label }}</button>
+      <div class="market-search-row">
+        <input v-model="marketSearch" class="market-search" type="search" maxlength="20" placeholder="搜索商城商品或我的心愿" />
+        <button v-if="marketSearch" class="market-search-clear" type="button" aria-label="清空搜索" @click="marketSearch = ''">✕</button>
       </div>
-      <div v-if="filteredOrders.length" class="wish-order-list">
-        <article v-for="order in filteredOrders" :key="order.id" class="wish-order-card">
-          <header>
-            <div>
-              <span>{{ order.no }}</span>
-              <strong>{{ order.contactName }} 的愿望小票</strong>
+
+      <div class="market-grid wish-market-grid">
+        <div
+          v-for="gift in filteredShopItems"
+          :key="gift.id"
+          class="gift-item"
+          :class="{ manage: marketManage && gift.source === 'market' }"
+          :style="{ '--gift-cat-color': colorOf(gift.cat) }"
+          role="button"
+          tabindex="0"
+          @click="onShopCardClick(gift)"
+          @keydown.enter="onShopCardClick(gift)"
+        >
+          <div class="gift-item-top" :style="{ background: `linear-gradient(160deg, ${colorOf(gift.cat)}, var(--theme-surface))` }">
+            <div class="gift-item-emoji">
+              <SafeImage v-if="gift.img" :src="gift.img" alt="" class="gift-item-img" />
+              <template v-else>{{ gift.emoji || '🎁' }}</template>
             </div>
-            <b :class="['wish-status', order.status]">{{ statusLabel(order.status) }}</b>
-          </header>
-          <p>{{ itemsSummary(order) }}</p>
-          <div class="wish-order-meta">
-            <span>{{ formatWishDate(order.createdAt) }}</span>
-            <strong>{{ formatWishPrice(order.total) }}</strong>
           </div>
-          <div class="wish-order-actions">
-            <button type="button" class="wish-secondary" @click="openReceipt(order)">查看小票</button>
-            <template v-if="order.status === 'pending'">
-              <button type="button" class="wish-primary" @click="acceptOrder(order)">接受</button>
-              <button type="button" class="wish-danger" @click="rejectOrder(order)">拒绝</button>
-            </template>
-            <template v-else-if="order.status === 'accepted'">
-              <button type="button" class="wish-secondary" @click="sendToChat(order)">发到聊天</button>
-              <button type="button" class="wish-primary" @click="finishOrder(order)">完成</button>
-            </template>
-            <button v-else-if="order.status === 'completed'" type="button" class="wish-secondary" @click="sendToChat(order)">发到聊天</button>
+          <div class="gift-item-body">
+            <div class="gift-item-name">{{ gift.name }}</div>
+            <div class="gift-item-price">{{ formatWishPrice(gift.price) }}</div>
+            <span v-if="gift.source === 'wishlist'" class="wish-source-badge">我的心愿</span>
+            <button class="gift-wishlist-btn" :class="{ added: marketGiftInWishlist(gift) }" type="button" @click.stop="toggleShopWishlist(gift)">
+              {{ marketGiftInWishlist(gift) ? '✓ 已在心愿单' : '＋ 心愿单' }}
+            </button>
           </div>
-        </article>
-      </div>
-      <div v-else class="wish-empty">这里还没有对应的订单。</div>
-    </template>
 
+          <button v-if="gift.source === 'market' && marketManage" class="gift-item-edit" type="button" aria-label="编辑商品" @click.stop="openGoodEditor(gift)">✎</button>
+          <button v-if="gift.source === 'market' && marketManage" class="gift-item-del" type="button" aria-label="删除商品" @click.stop="removeGood(gift)">✕</button>
+        </div>
+      </div>
+      <div v-if="!filteredShopItems.length" class="gift-empty">没有找到相关商品</div>
+    </template>
+    <template v-else-if="activeTab === 'wishlist'">
+      <div class="wishlist-head">
+        <div>
+          <span>WISHLIST</span>
+          <strong>心愿单</strong>
+          <small>用户和联系人都可以把商城里的物品加入各自的心愿单</small>
+        </div>
+        <div class="wishlist-head-actions">
+          <button type="button" @click="makeTestWishAdd">让他挑一件</button>
+          <button type="button" @click="activeTab = 'shop'">去商城</button>
+        </div>
+      </div>
+      <div class="wishlist-subtabs">
+        <button :class="{ active: wishlistOwnerTab === 'me' }" type="button" @click="wishlistOwnerTab = 'me'">我的心愿单 ({{ myWishlist.length }})</button>
+        <button :class="{ active: wishlistOwnerTab === 'contact' }" type="button" @click="wishlistOwnerTab = 'contact'">联系人的心愿单 ({{ contactWishlist.length }})</button>
+      </div>
+      <div v-if="currentWishlist.length" class="mall-list">
+        <div v-for="entry in currentWishlist" :key="entry.key" class="wish-item">
+          <div class="wish-emoji" :style="{ background: colorOf(entry.cat) }">
+            <SafeImage v-if="entry.img" :src="entry.img" alt="" class="gift-item-img" />
+            <template v-else>{{ entry.emoji || '🎁' }}</template>
+          </div>
+          <div class="wish-info">
+            <div class="wish-name">{{ entry.name }}</div>
+            <div class="wish-price">{{ formatWishPrice(entry.price) }} · {{ entry.addedBy === 'contact' ? `${entry.addedByName || 'TA'} 加入` : '我加入' }}</div>
+            <div class="wish-wish">{{ entry.source === 'wishlist' ? '我的心愿' : entry.cat }}{{ entry.wish ? ` · ${entry.wish}` : '' }}</div>
+          </div>
+          <div class="wishlist-actions">
+            <button class="wish-act del" type="button" @click="removeUnifiedWish(entry)">移除</button>
+            <button class="wish-act" type="button" @click="openGiftCheckout(entry)">送 TA</button>
+          </div>
+        </div>
+      </div>
+      <div v-else class="wish-empty">{{ wishlistOwnerTab === 'contact' ? '联系人的心愿单还是空的，点“让他挑一件”或等 TA 主动加入。' : '我的心愿单还是空的，去商城点“＋ 心愿单”添加吧。' }}</div>
+    </template>
     <template v-else-if="activeTab === 'tickets'">
       <div class="wish-ticket-intro">
         <span>RECEIPT ARCHIVE</span>
@@ -325,59 +609,44 @@ onUnmounted(() => { window.clearTimeout(noticeTimer); window.removeEventListener
           <span class="wish-ticket-foot"><time>{{ formatWishDate(order.createdAt) }}</time><em>{{ statusLabel(order.status) }}</em></span>
         </button>
       </div>
-      <div v-else class="wish-empty">票夹还是空的，等 TA 来下单吧。</div>
+      <div v-else class="wish-empty">票夹还是空的，心愿小票会收在这里。</div>
     </template>
 
-    <template v-else>
-      <section class="wish-settings-page">
-        <header>
-          <div><span>WISH SETTINGS</span><strong>许愿设置</strong></div>
-          <button type="button" @click="activeTab = 'items'">返回物品</button>
-        </header>
-        <label class="wish-setting-row">
-          <span><strong>一次最多购买几种物品</strong><small>联系人下单时最多选择的愿望种类</small></span>
-          <input v-model.number="wishlistState.maxKinds" type="number" min="1" max="20" />
-        </label>
-        <label class="wish-setting-row">
-          <span><strong>桌面组件比例</strong><small>例如 2x1、3x2，宽度和高度均为 1–4 个 APP</small></span>
-          <input v-model="wishlistState.widgetSize" class="wish-size-input" type="text" maxlength="3" placeholder="2x1" @change="normalizeWidgetSizeInput" />
-        </label>
-        <label class="wish-setting-row">
-          <span><strong>允许联系人自动下单</strong><small>关闭后只能使用下方测试按钮生成订单</small></span>
-          <input v-model="wishlistState.autoOrderEnabled" type="checkbox" />
-        </label>
-        <label class="wish-setting-row">
-          <span><strong>指定下单联系人</strong><small>不选则随机；专属物品的联系人设定优先</small></span>
-          <select v-model="wishlistState.preferredContactId" class="wish-setting-select"><option value="">随机联系人</option><option v-for="contact in contacts" :key="contact.id" :value="contact.id">{{ contactLabel(contact) }}</option></select>
-        </label>
-        <label class="wish-setting-row" :class="{ disabled: !wishlistState.autoOrderEnabled }">
-          <span><strong>下单概率</strong><small>每次到达下单间隔时，触发订单的概率</small></span>
-          <span class="wish-percent-input"><input v-model.number="wishlistState.orderChance" type="number" min="0" max="100" :disabled="!wishlistState.autoOrderEnabled" /><b>%</b></span>
-        </label>
-        <div class="wish-setting-row" :class="{ disabled: !wishlistState.autoOrderEnabled }">
-          <span><strong>下单时间间隔</strong><small>单位：天，实际时间会在区间内随机浮动</small></span>
-          <div class="wish-range-inputs">
-            <input v-model.number="wishlistState.orderMinDays" type="number" min="1" max="365" :disabled="!wishlistState.autoOrderEnabled" />
-            <span>至</span>
-            <input v-model.number="wishlistState.orderMaxDays" type="number" min="1" max="365" :disabled="!wishlistState.autoOrderEnabled" />
-            <span>天</span>
+    <template v-else-if="activeTab === 'giftbox'">
+      <div class="giftbox-hero">
+        <div class="giftbox-hero-title">心意柜</div>
+        <div class="giftbox-hero-sub">收到的、送出的，每一件都留在这里</div>
+        <div class="giftbox-stat-cards">
+          <div class="giftbox-stat-card"><div class="giftbox-stat-ico">🎁</div><div class="giftbox-stat-num">{{ marketStats.in }}</div><div class="giftbox-stat-lbl">收到的</div></div>
+          <div class="giftbox-stat-card"><div class="giftbox-stat-ico">💌</div><div class="giftbox-stat-num">{{ marketStats.out }}</div><div class="giftbox-stat-lbl">送出的</div></div>
+          <div class="giftbox-stat-card"><div class="giftbox-stat-ico">🛍️</div><div class="giftbox-stat-num">{{ marketStats.self }}</div><div class="giftbox-stat-lbl">TA 自己买的</div></div>
+        </div>
+      </div>
+      <div class="giftbox-tabs">
+        <button class="gb-tab" :class="{ sel: boxTab === 'in' }" type="button" @click="boxTab = 'in'">TA 送我的</button>
+        <button class="gb-tab" :class="{ sel: boxTab === 'out' }" type="button" @click="boxTab = 'out'">我送 TA 的</button>
+        <button class="gb-tab" :class="{ sel: boxTab === 'self' }" type="button" @click="boxTab = 'self'">TA 自己买的</button>
+      </div>
+      <div class="mall-list giftbox-grid">
+        <div v-for="entry in currentBoxList" :key="entry.id" class="giftbox-card">
+          <div class="giftbox-card-top">
+            <div class="giftbox-emoji" :style="{ background: colorOf(entry.cat) }">
+              <SafeImage v-if="entry.img" :src="entry.img" alt="" class="giftbox-emoji-img" />
+              <template v-else>{{ entry.emoji || '🎁' }}</template>
+            </div>
+          </div>
+          <div class="giftbox-card-body">
+            <div class="giftbox-name">{{ entry.name }}</div>
+            <div class="giftbox-price">{{ formatWishPrice(entry.price) }}</div>
+            <div class="giftbox-wish">“{{ entry.wish || '心意' }}”</div>
+            <span v-if="entry.side === 'in' && !entry.claimed" class="giftbox-pending">待领取</span>
+            <button v-if="entry.side === 'in' && !entry.claimed" class="giftbox-claim" type="button" @click="claimBoxGift(entry)">领取</button>
+            <div class="giftbox-meta">{{ boxLabel(entry) }} · {{ formatBoxTime(entry.tm) }}</div>
           </div>
         </div>
-        <label class="wish-setting-row">
-          <span><strong>开启桌面组件</strong><small>显示新订单和未完成订单数量</small></span>
-          <input v-model="wishlistState.widgetEnabled" type="checkbox" />
-        </label>
-        <div class="wish-rule-note">
-          每个物品有自己的限购数量；联系人有固定的小概率不遵守限购，这个概率不会被展示或修改。设置专属联系人后，该物品通常会优先由指定联系人来购买。
-        </div>
-        <button class="wish-test-button" type="button" @click="makeTestOrder">让 TA 现在下一单</button>
-      </section>
+        <div v-if="!currentBoxList.length" class="gift-empty">这里还没有礼物记录</div>
+      </div>
     </template>
-
-    <nav class="wish-bottom-tabs" aria-label="许愿 APP 导航">
-      <button v-for="tab in tabs" :key="tab.id" type="button" :class="{ active: activeTab === tab.id }" @click="activeTab = tab.id">{{ tab.label }}</button>
-    </nav>
-
     <teleport to="body">
       <div v-if="itemEditorOpen" class="wish-layer" @click.self="closeItemEditor">
         <section class="wish-editor" role="dialog" aria-modal="true" aria-label="编辑愿望">
@@ -447,17 +716,99 @@ onUnmounted(() => { window.clearTimeout(noticeTimer); window.removeEventListener
           <button type="button" class="wish-primary" @click="completionOpen = false">知道了</button>
         </section>
       </div>
+      <div v-if="checkoutGift" class="market-sheet-backdrop" @click.self="closeCheckout">
+        <section class="market-sheet mall-checkout-sheet" role="dialog" aria-modal="true" aria-label="送出礼物">
+          <header class="market-sheet-head">
+            <div class="market-sheet-title">{{ checkoutGift.emoji }} {{ checkoutGift.name }}</div>
+            <button class="market-plain-close" type="button" aria-label="关闭" @click="closeCheckout">✕</button>
+          </header>
+          <div class="gift-panel-scroll gift-checkout-scroll">
+            <div class="gb-preview" :style="{ background: `linear-gradient(160deg, ${colorOf(checkoutGift.cat)}, var(--theme-surface))` }">
+              <div class="gb-emoji">
+                <SafeImage v-if="checkoutGift.img" :src="checkoutGift.img" alt="" class="gb-emoji-img" />
+                <template v-else>{{ checkoutGift.emoji || '🎁' }}</template>
+              </div>
+              <div class="gb-name">{{ checkoutGift.name }}</div>
+              <div class="gb-price">{{ formatWishPrice(checkoutGift.price) }}</div>
+              <div class="gb-desc">{{ checkoutGift.wish || '送给你' }}</div>
+            </div>
+            <label class="gb-field">
+              <span>赠送给</span>
+              <select v-model="checkoutRecipientId">
+                <option v-for="contact in contacts" :key="contact.id" :value="contact.id">{{ contactLabel(contact) }}</option>
+              </select>
+            </label>
+            <div class="gb-wish-row">
+              <div class="gb-wish-label">写给 {{ checkoutRecipientName }} 的话</div>
+              <textarea v-model="checkoutWish" class="gb-wish" placeholder="写一句心意" maxlength="60"></textarea>
+            </div>
+            <div class="gb-actions">
+              <button class="gb-cancel" type="button" @click="closeCheckout">取消</button>
+              <button class="gb-wishbtn" type="button" @click="toggleCheckoutWishlist">{{ marketGiftInWishlist(checkoutGift) ? '✓ 已在心愿单' : '♡ 加入心愿单' }}</button>
+              <button class="gb-ok" type="button" @click="sendCheckoutGift">送给 {{ checkoutRecipientName }}</button>
+            </div>
+            <div class="gb-tiny">送出后会直接同步到聊天和心意柜。</div>
+          </div>
+        </section>
+      </div>
+
+      <div v-if="goodEditorOpen" class="market-sheet-backdrop" @click.self="closeGoodEditor">
+        <section class="market-sheet mall-editor-sheet" role="dialog" aria-modal="true" aria-label="编辑商品">
+          <header class="market-sheet-head">
+            <div class="market-sheet-title">{{ editingMarketGoodId ? '编辑商品' : '上传商品' }}</div>
+            <button class="market-plain-close" type="button" aria-label="关闭" @click="closeGoodEditor">✕</button>
+          </header>
+          <div class="gift-panel-scroll gm-form">
+            <div class="gm-row">
+              <label>商品名称</label>
+              <input v-model="goodDraft.name" class="gm-input" type="text" maxlength="40" placeholder="例如：一颗小星星" />
+            </div>
+            <div class="gm-grid-two">
+              <div class="gm-row">
+                <label>表情</label>
+                <input v-model="goodDraft.emoji" class="gm-input" type="text" maxlength="8" placeholder="🎁" />
+              </div>
+              <div class="gm-row">
+                <label>价格</label>
+                <input v-model="goodDraft.price" class="gm-input" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" />
+              </div>
+            </div>
+            <div class="gm-row">
+              <label>分类</label>
+              <select v-model="goodDraft.cat" class="gm-input">
+                <option v-for="category in MARKET_CATEGORIES" :key="category" :value="category">{{ category }}</option>
+              </select>
+            </div>
+            <div class="gm-row">
+              <label>商品图片（可选）</label>
+              <div class="gm-img-row">
+                <div class="gm-img-prev">
+                  <img v-if="goodDraft.img" :src="goodDraft.img" alt="" />
+                  <template v-else>{{ goodDraft.emoji || '🎁' }}</template>
+                </div>
+                <button class="gm-img-btn" type="button" @click="pickGoodImage">选择图片</button>
+                <button v-if="goodDraft.img" class="gm-img-btn" type="button" @click="goodDraft.img = ''">清除</button>
+              </div>
+              <input ref="goodImageInput" class="market-hidden-input" type="file" accept="image/*" @change="onGoodImage" />
+            </div>
+            <div class="gm-row">
+              <label>商品留言</label>
+              <textarea v-model="goodDraft.wish" class="gm-input" maxlength="80" placeholder="送给你"></textarea>
+            </div>
+            <button class="rp-send" type="button" @click="saveGood">保存商品</button>
+          </div>
+        </section>
+      </div>
     </teleport>
   </section>
 </template>
 
 <style scoped>
-.wish-app{max-width:760px;margin:0 auto;padding:0 12px 88px;color:var(--theme-text);position:relative}
+.wish-app{max-width:760px;margin:0 auto;padding:0 12px 34px;color:var(--theme-text);position:relative}
 .wish-app-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:4px 0 12px}
 .wish-kicker{color:var(--theme-muted);font-size:8px;font-weight:800;letter-spacing:.18em}
 .wish-app-head h1{margin:2px 0 3px;color:var(--theme-text-strong);font-size:20px;line-height:1.1}
 .wish-app-head p{margin:0;color:var(--theme-muted);font-size:9.5px}
-.wish-settings-button{width:36px;height:36px;flex:none;padding:0;border:1px solid var(--theme-border-soft);border-radius:50%;background:var(--theme-surface);color:var(--theme-primary);font-size:16px;cursor:pointer}
 .wish-notice{padding:8px 11px;margin-bottom:10px;border-radius:11px;background:var(--theme-soft);color:var(--theme-primary);font-size:10px;font-weight:700}
 .wish-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:11px}
 .wish-summary div{padding:9px 10px;border:1px solid var(--theme-border-soft);border-radius:12px;background:var(--theme-surface);display:flex;flex-direction:column;gap:2px}
@@ -491,17 +842,7 @@ onUnmounted(() => { window.clearTimeout(noticeTimer); window.removeEventListener
 .wish-ticket-list{display:flex;flex-direction:column;gap:9px}
 .wish-ticket-card{width:100%;padding:11px;border:1px solid var(--theme-border-soft);border-radius:15px;background:var(--theme-surface);color:var(--theme-text);text-align:left;display:flex;flex-direction:column;gap:6px;cursor:pointer}
 .wish-ticket-head,.wish-ticket-foot{display:flex;justify-content:space-between;gap:6px;color:var(--theme-muted);font-size:7.5px}.wish-ticket-head b{color:var(--theme-primary);font-size:8.5px}.wish-ticket-card>strong{font-size:10px}.wish-ticket-card>span:not(.wish-ticket-head):not(.wish-ticket-foot){color:var(--theme-text);font-size:8.5px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.wish-ticket-foot em{font-style:normal}.wish-ticket-foot time{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wish-settings-page{display:flex;flex-direction:column;gap:8px}
-.wish-settings-page>header{display:flex;align-items:center;justify-content:space-between;padding:4px 0 2px}.wish-settings-page>header div{display:flex;flex-direction:column;gap:2px}.wish-settings-page>header span{color:var(--theme-muted);font-size:7px;letter-spacing:.16em}.wish-settings-page>header strong{color:var(--theme-text-strong);font-size:14px}.wish-settings-page>header button{padding:6px 9px;border:0;border-radius:8px;background:var(--theme-soft);color:var(--theme-text);font-size:8.5px;cursor:pointer}
-.wish-setting-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px;border:1px solid var(--theme-border-soft);border-radius:12px;background:var(--theme-surface)}
-.wish-setting-row.disabled{opacity:.55}.wish-setting-row>span{display:flex;flex-direction:column;gap:2px;min-width:0}.wish-setting-row strong{font-size:10px}.wish-setting-row small{color:var(--theme-muted);font-size:8px;line-height:1.4}.wish-setting-row>input[type="number"]{width:70px;padding:6px;border:1px solid var(--theme-border-soft);border-radius:8px;background:var(--theme-soft);color:var(--theme-text);font:inherit;font-size:10px}.wish-setting-row>input[type="checkbox"]{accent-color:var(--theme-primary)}
-.wish-setting-select{width:120px;max-width:48%;padding:6px;border:1px solid var(--theme-border-soft);border-radius:8px;background:var(--theme-soft);color:var(--theme-text);font:inherit;font-size:9px}.wish-percent-input{display:flex;align-items:center;gap:4px;flex:none}.wish-percent-input input,.wish-size-input{width:58px;padding:6px;border:1px solid var(--theme-border-soft);border-radius:8px;background:var(--theme-soft);color:var(--theme-text);font:inherit;font-size:9px}.wish-percent-input b{color:var(--theme-muted);font-size:9px}.wish-size-input{width:54px;text-align:center;text-transform:lowercase}
-.wish-range-inputs{display:flex;align-items:center;gap:4px;flex:none;color:var(--theme-muted);font-size:8px}.wish-range-inputs input{width:62px;padding:6px;border:1px solid var(--theme-border-soft);border-radius:8px;background:var(--theme-soft);color:var(--theme-text);font:inherit;font-size:9px;min-width:0}
-.wish-rule-note{padding:10px;border-radius:11px;background:var(--theme-soft);color:var(--theme-muted);font-size:8.5px;line-height:1.65}
-.wish-test-button{padding:10px;border:0;border-radius:10px;background:var(--theme-primary);color:var(--theme-inverse);font-size:10px;font-weight:800;cursor:pointer}
 .wish-empty{padding:34px 12px;color:var(--theme-muted);font-size:10px;text-align:center;border:1px dashed var(--theme-border-soft);border-radius:14px}
-.wish-bottom-tabs{position:sticky;bottom:8px;z-index:15;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;margin-top:14px;padding:4px;border:1px solid var(--theme-border-soft);border-radius:14px;background:color-mix(in srgb,var(--theme-surface) 92%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
-.wish-bottom-tabs button{padding:9px 6px;border:0;border-radius:10px;background:transparent;color:var(--theme-muted);font-size:10px;font-weight:800;cursor:pointer}.wish-bottom-tabs button.active{background:var(--theme-primary);color:var(--theme-inverse)}
 .wish-layer{position:fixed;inset:0;z-index:280;display:grid;place-items:center;padding:14px max(10px,env(safe-area-inset-right)) 14px max(10px,env(safe-area-inset-left));background:rgba(var(--theme-overlay-rgb),.38);-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px);overflow:auto;overscroll-behavior:contain}
 .wish-editor{width:min(400px,100%);max-height:calc(100dvh - 28px);overflow-y:auto;padding:12px;border:1px solid var(--theme-border);border-radius:17px;background:var(--theme-surface);display:flex;flex-direction:column;gap:9px;box-sizing:border-box}
 .wish-editor>header{display:flex;justify-content:space-between;align-items:flex-start}.wish-editor>header div{display:flex;flex-direction:column;gap:2px}.wish-editor>header span{color:var(--theme-muted);font-size:7px;letter-spacing:.15em}.wish-editor>header strong{color:var(--theme-text-strong);font-size:13px}.wish-editor>header button{border:0;background:transparent;color:var(--theme-muted);font-size:18px;cursor:pointer}
@@ -520,6 +861,33 @@ onUnmounted(() => { window.clearTimeout(noticeTimer); window.removeEventListener
 .wish-receipt-total{display:flex;justify-content:space-between;padding:10px 0 5px;font-size:12px}.wish-receipt-total strong{font-size:16px}.wish-receipt-status{text-align:center;margin:7px auto 10px;padding:5px 12px;border:2px solid #8c7668;color:#765f51;font-size:10px;font-weight:800;letter-spacing:.16em}
 .wish-receipt-actions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}
 .wish-complete-dialog{width:min(390px,100%);padding:18px;border:1px solid var(--theme-border);border-radius:18px;background:var(--theme-surface);display:flex;flex-direction:column;align-items:center;text-align:center;gap:9px}.wish-package-icon{width:54px;height:54px;border-radius:50%;background:var(--theme-soft);color:var(--theme-primary);display:grid;place-items:center;font-size:26px}.wish-complete-dialog strong{color:var(--theme-text-strong);font-size:15px}.wish-complete-dialog p{margin:0;color:var(--theme-text);font-size:10px;line-height:1.75;text-align:left}
-@media(max-width:560px){.wish-app{padding:0 9px 84px}.wish-app-head h1{font-size:18px}.wish-item-grid{gap:7px}.wish-ticket-list{gap:6px}.wish-setting-row{align-items:flex-start}.wish-range-inputs{flex-wrap:wrap;justify-content:flex-end}.wish-range-inputs input{width:54px}.wish-editor{max-height:calc(100dvh - 20px)}.wish-receipt{padding:14px 12px}}
 @media(prefers-reduced-motion:reduce){.wish-receipt{animation:none}.wish-layer{backdrop-filter:none}}
+.wish-top-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:0 0 12px;padding:4px;border:1px solid var(--theme-border-soft);border-radius:14px;background:var(--theme-surface)}
+.wish-top-tabs button{padding:9px 4px;border:0;border-radius:10px;background:transparent;color:var(--theme-muted);font:inherit;font-size:11px;font-weight:800;cursor:pointer}
+.wish-top-tabs button.active{background:var(--theme-primary);color:var(--theme-inverse)}
+.wish-shop-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin:2px 0 6px}
+.wish-shop-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wish-shop-copy>span{color:var(--theme-muted);font-size:7px;letter-spacing:.16em}
+.wish-shop-copy>strong{color:var(--theme-text-strong);font-size:15px}
+.wish-shop-copy>small{color:var(--theme-muted);font-size:8.5px;line-height:1.45}
+.wish-shop-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}
+.wish-shop-actions button{padding:6px 9px;border:1px solid var(--theme-border-soft);border-radius:999px;background:var(--theme-surface);color:var(--theme-text);font:inherit;font-size:8.5px;font-weight:700;cursor:pointer}
+.wish-shop-actions button.primary{border-color:var(--theme-primary);background:var(--theme-primary);color:var(--theme-inverse)}
+.wish-app .market-cats{padding:8px 0 4px}
+.wish-app .market-search-row{padding:6px 0 2px}
+.wish-market-grid{padding:8px 0 4px}
+.wish-source-badge{display:inline-block;margin-top:4px;padding:2px 7px;border-radius:999px;background:var(--theme-soft);color:var(--theme-primary);font-size:8px;font-weight:800}
+.gift-wishlist-btn{display:inline-flex;align-items:center;justify-content:center;margin-top:6px;padding:4px 9px;border:1px solid var(--theme-border-soft);border-radius:999px;background:var(--theme-surface);color:var(--theme-muted);font:inherit;font-size:8.5px;font-weight:800;cursor:pointer}
+.gift-wishlist-btn.added{border-color:var(--theme-primary);background:var(--theme-primary);color:var(--theme-inverse)}
+.wishlist-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin:2px 0 10px}
+.wishlist-head>div:first-child{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wishlist-head span{color:var(--theme-muted);font-size:7px;letter-spacing:.16em}
+.wishlist-head strong{color:var(--theme-text-strong);font-size:15px}
+.wishlist-head small{color:var(--theme-muted);font-size:8.5px;line-height:1.45}
+.wishlist-head-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}
+.wishlist-head-actions button{padding:6px 9px;border:1px solid var(--theme-border-soft);border-radius:999px;background:var(--theme-surface);color:var(--theme-text);font:inherit;font-size:8.5px;font-weight:700;cursor:pointer}
+.wishlist-actions{display:flex;flex-direction:column;gap:5px;flex:none}
+.wishlist-subtabs{display:flex;gap:7px;margin:0 0 10px}
+.wishlist-subtabs button{flex:1;min-width:0;padding:9px 6px;border:0;border-radius:999px;background:var(--theme-soft);color:var(--theme-muted);font:inherit;font-size:10.5px;font-weight:800;cursor:pointer}
+.wishlist-subtabs button.active{background:var(--theme-primary);color:var(--theme-inverse)}
 </style>

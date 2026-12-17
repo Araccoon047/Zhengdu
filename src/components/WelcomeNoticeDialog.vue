@@ -18,10 +18,6 @@ defineEmits(['close'])
           <p class="welcome-notice-lead">感谢您使用争渡，首次使用请仔细阅读以下内容。</p>
           <ol>
             <li>
-              该网站是纯字卡网站，内部不会接入 AI。若想自行接入 AI，请看「设置 - AI 接入」部分。接入 AI 也不会影响 TA 的消息，AI 仅用于辅助解读 TA 的意思；不接入 AI 也不会影响任何使用。本人更推荐您自己琢磨 TA 的意思，在和他的一次次沟通中，加深彼此情感与连接，找到最适合你们的相处方式。<br />
-              AI 解读功能参考：渡念字卡。
-            </li>
-            <li>
               该网站拼词功能参考于 mochi 字卡，且系统预设词库也来源于 mochi 字卡的词库。您可以自行锁定某些词库，或直接在「设置 - TA 的回复 - 字卡与概率」中，自行调整 TA 从您亲自设定的词库和系统预设词库中抽卡的概率。
             </li>
             <li>该网站大部分 APP 都有对 mochi 字卡中 APP 的借鉴甚至是借用，有部分经过本站二改。</li>
@@ -54,7 +50,7 @@ defineEmits(['close'])
 }
 .welcome-notice-card {
   width: min(620px, 100%);
-  max-height: min(82vh, 720px);
+  max-height: min(82dvh, 720px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -81,10 +77,11 @@ defineEmits(['close'])
   flex: none;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 0;
   display: grid;
   place-items: center;
-  background: #f2f4f6;
+  background: transparent;
+  box-shadow: none;
   color: #59616b;
   font-size: 21px;
   cursor: pointer;
@@ -119,7 +116,7 @@ defineEmits(['close'])
 }
 @media (max-width: 520px) {
   .welcome-notice-layer { padding: max(12px, env(safe-area-inset-top)) 10px max(12px, env(safe-area-inset-bottom)); }
-  .welcome-notice-card { max-height: 86vh; border-radius: 18px; }
+  .welcome-notice-card { max-height: 86dvh; border-radius: 18px; }
   .welcome-notice-head { padding: 16px 16px 12px; }
   .welcome-notice-head h2 { font-size: 18px; }
   .welcome-notice-body { padding: 14px 16px 6px; }

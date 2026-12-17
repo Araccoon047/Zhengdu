@@ -1,4 +1,3 @@
-import { isAiConfigured, isAiScopeEnabled, requestAiTranslation } from './ai.js'
 import { isNativeApp, requestNativeJson } from './native-bridge.js'
 
 const LANGUAGE_NAMES = {
@@ -188,11 +187,7 @@ async function translateWithMyMemory(text, sourceLanguage, targetLanguage) {
 }
 
 function failureMessage(failures) {
-  const aiWasAttempted = failures.some((item) => item.provider === 'AI')
-  if (aiWasAttempted) {
-    return '翻译失败：本地翻译、在线翻译和 AI 备用翻译均未能返回结果，请检查网络或 AI 设置。'
-  }
-  return '翻译失败：本地翻译和在线翻译暂不可用。请检查网络，或在“设置 → AI接入”中配置 AI 作为备用翻译。'
+  return '翻译失败：本地翻译和在线翻译暂不可用，请检查网络。'
 }
 
 export async function translateText(value, options = {}) {
@@ -223,20 +218,6 @@ export async function translateText(value, options = {}) {
     return { text: translated, sourceLanguage, targetLanguage, provider: 'google' }
   } catch (error) {
     failures.push({ provider: 'google', error })
-  }
-
-  const aiConfig = options.aiConfig
-  if (isAiConfigured(aiConfig) && isAiScopeEnabled(aiConfig, 'chat')) {
-    try {
-      const translated = await requestAiTranslation(aiConfig, {
-        text,
-        sourceLanguage,
-        targetLanguage,
-      })
-      return { text: translated, sourceLanguage, targetLanguage, provider: 'ai' }
-    } catch (error) {
-      failures.push({ provider: 'AI', error })
-    }
   }
 
   const error = new Error(failureMessage(failures))

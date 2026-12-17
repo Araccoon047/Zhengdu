@@ -1,5 +1,5 @@
 import { chatState, importChatBundle, saveChatDataNow } from './chat'
-import { settings, saveSettingsNow } from './settings'
+import { CONTACT_AUTO_DEFAULTS, settings, saveSettingsNow } from './settings'
 import { importMomentPosts, momentsState } from './moments'
 import { setLoadedStickers, stickerState, importStickerGroups, loadStickerLibrary } from './stickers'
 import { clearPhotos, importAlbumCollections, listAlbumCollections, listPhotos, putPhoto } from './album-store'
@@ -433,15 +433,26 @@ function contactProfile(contact) {
     note: contact.note,
     avatar: contact.avatar,
     color: contact.color,
+    gender: contact.gender,
     avatarImage: contact.avatarImage,
     avatarFrame: contact.avatarFrame,
+    avatarFrameSkin: contact.avatarFrameSkin,
+    avatarFrameOffsetX: contact.avatarFrameOffsetX,
+    avatarFrameOffsetY: contact.avatarFrameOffsetY,
+    avatarFrameScale: contact.avatarFrameScale,
     chatBackground: contact.chatBackground,
     chatBackgroundOpacity: contact.chatBackgroundOpacity,
     momentsCover: contact.momentsCover,
     momentsCoverOpacity: contact.momentsCoverOpacity,
+    momentsCoverFit: contact.momentsCoverFit,
+    momentsCoverPosY: contact.momentsCoverPosY,
+    momentsName: contact.momentsName,
+    momentsAvatar: contact.momentsAvatar,
     replyFrequency: contact.replyFrequency,
     notificationSound: contact.notificationSound,
     backstory: contact.backstory,
+    pinned: contact.pinned,
+    muted: contact.muted,
   }
 }
 
@@ -455,6 +466,7 @@ export async function buildBackup(categories) {
       name: group.name,
       memberIds: group.memberIds,
       avatar: group.avatar,
+      avatarImage: group.avatarImage,
       color: group.color,
       chatBackground: group.chatBackground,
       chatBackgroundOpacity: group.chatBackgroundOpacity,
@@ -525,10 +537,16 @@ export async function exportBackup(categories) {
   const backup = await buildBackup(categories)
   const text = JSON.stringify(backup)
   const blob = new Blob([text], { type: 'application/json' })
-  const stamp = new Date().toISOString().slice(0, 10)
-  const filename = `zhengdu-backup-${stamp}.json`
-  const savedNatively = isNativeApp() && saveTextFileNatively(filename, 'application/json', text)
-  if (!savedNatively) {
+  const now = new Date()
+  const stamp = now.toISOString().slice(0, 10)
+  const timeStamp = now.toTimeString().slice(0, 8).replaceAll(':', '')
+  const filename = 'zhengdu-backup-' + stamp + '-' + timeStamp + '.json'
+  const nativeApp = isNativeApp()
+  const savedNatively = nativeApp && saveTextFileNatively(filename, 'application/json', text)
+  if (nativeApp && !savedNatively) {
+    throw new Error('无法打开手机文件保存窗口，请稍后重试')
+  }
+  if (!nativeApp) {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
@@ -597,6 +615,14 @@ export async function importBackup(backup, categories) {
   }
   if (selected.has('settings') && data.settings) {
     Object.assign(settings, clone(data.settings))
+    if (settings.contactAutoSettings && typeof settings.contactAutoSettings === 'object') {
+      settings.contactAutoSettings = Object.fromEntries(
+        Object.entries(settings.contactAutoSettings).map(([id, value]) => [
+          id,
+          { ...CONTACT_AUTO_DEFAULTS, ...(value && typeof value === 'object' ? value : {}) },
+        ])
+      )
+    }
     saveSettingsNow()
     result.settings = 1
   }

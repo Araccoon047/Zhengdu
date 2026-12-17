@@ -1,17 +1,18 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { settings } from '../settings'
-import { primaryContact } from '../chat'
+import { chatState, primaryContact, contactById, contactDisplayName } from '../chat'
 import { imageFileToDataUrl } from '../image-utils'
 import ProbabilityField from '../components/ProbabilityField.vue'
 import {
-  getTaLib,
+  getContactAvatarLib,
+  addToContactAvatarLib,
+  removeFromContactAvatarLib,
+  applyContactAvatar,
+  consumeAvatarLibTargetContact,
   getMeLib,
-  addToTaLib,
   addToMeLib,
-  removeFromTaLib,
   removeFromMeLib,
-  applyTaAvatar,
   applyMeAvatar,
 } from '../avatar-lib'
 
@@ -19,16 +20,38 @@ const tab = ref('ta')
 const notice = ref('')
 const taInput = ref(null)
 const meInput = ref(null)
-
-const taLib = ref(getTaLib())
-const meLib = ref(getMeLib())
-const taCurrent = computed(() => primaryContact()?.avatarImage || '')
+const refreshTick = ref(0)
+const contacts = computed(() => Array.isArray(chatState.contacts) ? chatState.contacts : [])
+const selectedContactId = ref(consumeAvatarLibTargetContact() || primaryContact()?.id || '')
+const selectedContact = computed(() => contactById(selectedContactId.value) || primaryContact() || null)
+const selectedContactName = computed(() => contactDisplayName(selectedContact.value || {}))
+const taLib = computed(() => {
+  refreshTick.value
+  return getContactAvatarLib(selectedContact.value?.id || '')
+})
+const meLib = computed(() => {
+  refreshTick.value
+  return getMeLib()
+})
+const taCurrent = computed(() => selectedContact.value?.avatarImage || '')
 const meCurrent = computed(() => settings.anniversaryAvatarB || '')
 
 function refresh() {
-  taLib.value = getTaLib()
-  meLib.value = getMeLib()
+  refreshTick.value += 1
 }
+
+watch(() => contacts.value.map((contact) => contact.id).join('|'), () => {
+  const list = contacts.value
+  if (!list.length) {
+    selectedContactId.value = ''
+    return
+  }
+  if (!list.some((contact) => contact.id === selectedContactId.value)) {
+    selectedContactId.value = list[0].id
+  }
+}, { immediate: true })
+
+watch(selectedContactId, refresh)
 
 async function onPickFile(event, kind) {
   const file = event.target.files?.[0]
@@ -40,7 +63,7 @@ async function onPickFile(event, kind) {
       notice.value = '图片处理失败，请换一张试试'
       return
     }
-    if (kind === 'ta') addToTaLib(dataUrl)
+    if (kind === 'ta') addToContactAvatarLib(selectedContact.value?.id || '', dataUrl)
     else addToMeLib(dataUrl)
     refresh()
     notice.value = '已上传头像'
@@ -50,15 +73,16 @@ async function onPickFile(event, kind) {
 }
 
 function clickTa(src) {
-  applyTaAvatar(src)
-  notice.value = '已更换 TA 的头像，各处已同步'
+  applyContactAvatar(selectedContact.value?.id || '', src)
+  refresh()
+  notice.value = `已更换 ${selectedContactName.value} 的头像，各处已同步`
 }
 function clickMe(src) {
   applyMeAvatar(src)
   notice.value = '已更换我的头像，各处已同步'
 }
 function delTa(index) {
-  removeFromTaLib(index)
+  removeFromContactAvatarLib(selectedContact.value?.id || '', index)
   refresh()
 }
 function delMe(index) {
@@ -82,9 +106,15 @@ function pickMe() { meInput.value?.click() }
     <!-- TA 的头像库 -->
     <div v-if="tab === 'ta'" class="avlib-card">
       <div class="avlib-head">
-        <strong>TA 的头像库</strong>
-        <small>点图直接给 TA 换头像；TA 也会按频率自动换</small>
+        <strong>{{ selectedContactName }} 的头像库</strong>
+        <small>点图直接给 {{ selectedContactName }} 换头像；这里会和联系人设置 → 形象自动同步</small>
       </div>
+      <label v-if="contacts.length > 1" class="avlib-contact-pick">
+        <span>管理哪一位联系人</span>
+        <select v-model="selectedContactId">
+          <option v-for="contact in contacts" :key="contact.id" :value="contact.id">{{ contactDisplayName(contact) }}</option>
+        </select>
+      </label>
       <div v-if="taLib.length" class="avlib-grid">
         <div v-for="(src, index) in taLib" :key="src" class="avlib-item" :class="{ current: src === taCurrent }">
           <img :src="src" alt="" @click="clickTa(src)" />
@@ -92,8 +122,8 @@ function pickMe() { meInput.value?.click() }
           <button type="button" class="avlib-del" @click="delTa(index)">✕</button>
         </div>
       </div>
-      <div v-else class="avlib-empty">还没有 TA 的头像，上传几张吧。</div>
-      <button type="button" class="avlib-upload" @click="pickTa">+ 上传 TA 的头像</button>
+      <div v-else class="avlib-empty">还没有 {{ selectedContactName }} 的头像，上传几张吧。</div>
+      <button type="button" class="avlib-upload" @click="pickTa">+ 上传 {{ selectedContactName }} 的头像</button>
       <input ref="taInput" type="file" accept="image/*" hidden @change="onPickFile($event, 'ta')" />
     </div>
 
@@ -201,6 +231,25 @@ function pickMe() { meInput.value?.click() }
   font-size: 11px;
   color: var(--theme-muted);
   line-height: 1.5;
+}
+.avlib-contact-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  color: var(--theme-muted);
+  font-size: 11px;
+}
+.avlib-contact-pick select {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--theme-border);
+  border-radius: 9px;
+  background: var(--theme-soft);
+  color: var(--theme-text);
+  font: inherit;
+  font-size: 12px;
 }
 .avlib-grid {
   display: grid;

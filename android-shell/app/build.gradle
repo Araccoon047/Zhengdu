@@ -10,8 +10,8 @@ android {
         applicationId 'com.zhengdu.app'
         minSdk 23
         targetSdk 35
-        versionCode 7
-        versionName 'Zhengdu2.0.2'
+        versionCode 14
+        versionName 'Zhengdu3.0'
     }
 
     buildTypes {

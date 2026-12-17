@@ -1,18 +1,26 @@
 <script setup>
-import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { settings } from '../settings'
 import { go, store } from '../store'
+import { lettersForTab, markMailboxLetterRead } from '../mailbox'
 import { formatWishDate, formatWishPrice, requestWishOrderFocus } from '../wishlist'
 import { chatBackgroundStyle as makeChatBackgroundStyle } from '../background-style'
 import { cropImage } from '../image-crop'
 import { imageFileToDataUrl } from '../image-utils'
 import { avatarFrameStyle } from '../avatar-frame-style'
+import { cjPopClose, cjPopOpen, refreshWorldSense, worldSenseSummary } from '../world-sense-engine'
+import { buildQuoteFields } from '../quote'
 import StickerPickerDialog from '../components/StickerPickerDialog.vue'
 import ActionGlyph from '../components/ActionGlyph.vue'
 import LineGlyph from '../components/LineGlyph.vue'
+import ContactSettingsDialog from '../components/ContactSettingsDialog.vue'
 import SafeImage from '../components/SafeImage.vue'
+import DecisionToolPanel from '../components/DecisionToolPanel.vue'
+import AskToolPanel from '../components/AskToolPanel.vue'
+import AskMessageCard from '../components/AskMessageCard.vue'
+import TransferPanel from '../components/TransferPanel.vue'
+import GiftMarketPanel from '../components/GiftMarketPanel.vue'
 import { CHAT_TOOL_CATALOG, isChatToolEnabled } from '../chat-tools'
-import { isAiScopeEnabled, requestAiInterpretation } from '../ai'
 import { languageLabel, translateText } from '../translation'
 import {
   DEFAULT_NUDGE_TEXTS,
@@ -30,12 +38,13 @@ import {
   forwardMessages,
   groupById,
   groupMembers,
-  giftNameOptionsForContact,
   markRead,
   openGroup,
   recallMessage,
   openChat as openChatById,
   refreshUnread,
+  receiveIncomingMessage,
+  saveChatDataNow,
   sendOutgoing,
   sendIncomingText,
   startOutgoingCall,
@@ -52,6 +61,15 @@ import {
   endGroupCall,
   deleteGroup,
 } from '../chat'
+import { claimGiftBoxEntry, recordGiftBox } from '../market-store'
+import {
+  musicState,
+  answerMusicInvite,
+  cancelListenInvite,
+  createOutgoingListenInvite,
+  playTrack,
+  trackById,
+} from '../music-player'
 
 const GIFT_CAT_COLOR = {
   default: '#f2f2f5',
@@ -73,6 +91,13 @@ const activeId = computed({
 const activeGroup = computed(() => groupById(chatState.activeGroupId))
 const active = computed(() => activeGroup.value || contactById(activeId.value))
 const activeIsGroup = computed(() => Boolean(activeGroup.value))
+const worldSenseClock = ref(0)
+let worldSenseTimer = null
+const activeWorldSenseStatus = computed(() => {
+  worldSenseClock.value
+  if (!active.value || activeIsGroup.value) return ''
+  return worldSenseSummary(active.value.id)
+})
 const chatMessageGap = computed(() => {
   const skin = settings.chatBubbleSkin
   if (skin === 'xiemao' || skin === 'xiemao-reverse') return '20px'
@@ -91,21 +116,24 @@ const draft = ref('')
 const chatRef = ref(null)
 const chatField = ref(null)
 const visibleMessageLimit = ref(MESSAGE_PAGE_SIZE)
+const currentMessages = computed(() =>
+  (active.value?.messages || []).filter((message) => message && typeof message === 'object' && !Array.isArray(message))
+)
 const visibleMessages = computed(() => {
-  const messages = active.value?.messages || []
+  const messages = currentMessages.value
   const limit = visibleMessageLimit.value
   return messages.length > limit ? messages.slice(-limit) : messages
 })
-const hiddenMessageCount = computed(() => Math.max(0, (active.value?.messages?.length || 0) - visibleMessageLimit.value))
+const hiddenMessageCount = computed(() => Math.max(0, currentMessages.value.length - visibleMessageLimit.value))
 const visibleMessageTimeIds = computed(() => {
   const visibleIds = new Set()
   let anchorDate = null
-  for (const message of visibleMessages.value) {
+  for (const [index, message] of visibleMessages.value.entries()) {
     const date = messageDate(message)
     const crossedDay = anchorDate && calendarDayNumber(date) !== calendarDayNumber(anchorDate)
     const elapsed = anchorDate ? date.getTime() - anchorDate.getTime() : 0
     if (!anchorDate || crossedDay || elapsed < 0 || elapsed >= 5 * 60 * 1000) {
-      visibleIds.add(message.id)
+      visibleIds.add(message.id || `visible-${index}`)
       anchorDate = date
     }
   }
@@ -116,6 +144,8 @@ const menuOpen = ref(false)
 const stickerOpen = ref(false)
 const messageMenuOpen = ref(false)
 const messageTarget = ref(null)
+const recalledPeekOpen = ref({})
+const cardRecallOpen = ref({})
 const quoteTarget = ref(null)
 const multiSelectMode = ref(false)
 const selectedMessageIds = ref([])
@@ -125,18 +155,11 @@ const infoTitle = ref('')
 const infoText = ref('')
 const infoLoading = ref(false)
 const chatNotice = ref('')
-const sheet = ref(null) // 'transfer' | 'location' | 'gift'
-const amount = ref('')
-const note = ref('')
-const placeName = ref('')
-const giftName = ref('')
-const groupGiftRecipientId = ref('')
-const groupTransferRecipientId = ref('')
-const giftPrice = ref('')
+const sheet = ref(null) // 'transfer' 打开转账弹窗，'gift' 打开心意集市
+const giftDetailMessage = ref(null)
+const transferDetailMessage = ref(null)
 const groupMembersForTools = computed(() => activeIsGroup.value ? groupMembers(active.value) : [])
-const groupGiftRecipient = computed(() => groupMembersForTools.value.find((member) => member.id === groupGiftRecipientId.value) || groupMembersForTools.value[0] || null)
-const groupTransferRecipient = computed(() => groupMembersForTools.value.find((member) => member.id === groupTransferRecipientId.value) || groupMembersForTools.value[0] || null)
-const giftNameOptions = computed(() => giftNameOptionsForContact(activeIsGroup.value ? groupGiftRecipient.value : active.value))
+const popupRecipients = computed(() => activeIsGroup.value ? groupMembersForTools.value.map((member) => ({ id: member.id, name: nameOf(member) })) : [])
 const photoInput = ref(null)
 const nudgeOpen = ref(false)
 const nudgeText = ref(DEFAULT_NUDGE_TEXTS[0])
@@ -149,18 +172,9 @@ const batchSendMode = ref(false)
 const stagedOutgoingMessages = ref([])
 const batchSending = ref(false)
 const activeChatTool = ref('')
-const decisionQuestion = ref('')
-const decisionOptions = ref('')
-const decisionCount = ref(settings.chatTools?.decisionDefaultCount || 1)
-const decisionDelay = ref(settings.chatTools?.decisionDefaultSeconds || 2)
-const decisionThinking = ref(false)
-const decisionResult = ref('')
-const decisionGroupContactIds = ref([])
 const searchKeyword = ref('')
 const searchFrom = ref('')
 const searchTo = ref('')
-const toolHistory = ref(loadToolHistory())
-let decisionTimer = null
 
 const WORKBENCH_TOOL_IDS = new Set([
   'decision',
@@ -169,7 +183,7 @@ const WORKBENCH_TOOL_IDS = new Set([
 
 const toolDefinitions = computed(() => Object.fromEntries(
   CHAT_TOOL_CATALOG
-    .filter((tool) => WORKBENCH_TOOL_IDS.has(tool.id) && isChatToolEnabled(settings.chatTools, tool.id))
+    .filter((tool) => WORKBENCH_TOOL_IDS.has(tool.id) && (tool.id === 'search' || isChatToolEnabled(settings.chatTools, tool.id)))
     .map((tool) => [tool.id, {
       ...tool,
       hint: tool.hint || tool.description,
@@ -179,9 +193,9 @@ const toolDefinitions = computed(() => Object.fromEntries(
 function runChatToolAction(id) {
   if (id === 'batchSend') toggleBatchSendMode()
   else if (id === 'photo') pickPhotos()
-  else if (id === 'location') openSheet('location')
   else if (id === 'gift') openSheet('gift')
   else if (id === 'nudge') openNudgeCard()
+  else if (id === 'listenTogether') inviteListenTogether()
   else if (id === 'voiceCall') startCall('voice')
   else if (id === 'videoCall') startCall('video')
   else if (id === 'transfer') openSheet('transfer')
@@ -189,6 +203,7 @@ function runChatToolAction(id) {
 }
 
 const chatToolItems = computed(() => CHAT_TOOL_CATALOG
+  .filter((tool) => !['voiceCall', 'videoCall', 'search'].includes(tool.id))
   .filter((tool) => isChatToolEnabled(settings.chatTools, tool.id))
   .map((tool) => ({
     id: tool.id,
@@ -218,21 +233,20 @@ let quoteJumpTimer = null
 let stagedSequence = 0
 let composerComposing = false
 
-const quickAmounts = [520, 1314, 5200, 52000]
 
 const messageActionItems = computed(() => {
+  const functionCard = isFunctionCardMessage(messageTarget.value)
   const items = [
     { key: 'copy', label: '复制', icon: 'copy' },
     { key: 'translate', label: '翻译', icon: 'translate' },
     { key: 'quote', label: '引用', icon: 'quote' },
     { key: 'forward', label: '转发', icon: 'forward' },
     { key: 'multi', label: '多选', icon: 'multiselect' },
-    { key: 'interpret', label: '解读', icon: 'interpret' },
-  ]
-  if (messageTarget.value?.from === 'me') {
+  ].filter((item) => !functionCard || !['copy', 'translate', 'quote', 'recall'].includes(item.key))
+  if (messageTarget.value?.from === 'me' && !functionCard) {
     items.push({ key: 'recall', label: '撤回', icon: 'recall' })
   }
-  items.push({ key: 'delete', label: '删除', icon: 'delete' })
+  if (settings.allowMessageDelete !== false) items.push({ key: 'delete', label: '删除', icon: 'delete' })
   return items
 })
 
@@ -240,6 +254,8 @@ const groupCreateOpen = ref(false)
 const groupName = ref('')
 const selectedMemberIds = ref([])
 const optionsOpen = ref(false)
+const contactSettingsOpen = ref(false)
+const callChooserOpen = ref(false)
 const optionsTarget = ref(null)
 const groupDraft = ref(null)
 const groupCallPickerOpen = ref(false)
@@ -257,7 +273,7 @@ const groupCallTitle = computed(() => `${(activeGroupCall.value?.kind || groupCa
 const selectedMessages = computed(() => {
   if (!active.value) return []
   const ids = new Set(selectedMessageIds.value)
-  return active.value.messages.filter((message) => ids.has(message.id))
+  return currentMessages.value.filter((message) => ids.has(message.id))
 })
 
 const forwardCandidates = computed(() => {
@@ -292,7 +308,12 @@ const conversations = computed(() => {
 
 
 function lastMsg(c) {
-  return c.messages[c.messages.length - 1] || { text: '', time: '', type: 'text' }
+  const list = Array.isArray(c?.messages) ? c.messages : []
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const message = list[index]
+    if (message && typeof message === 'object' && !Array.isArray(message)) return message
+  }
+  return { id: '', text: '', time: '', type: 'text' }
 }
 function messageDate(message) {
   const stamp = Number(message?.createdAt)
@@ -326,18 +347,33 @@ function formatConversationTime(message) {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${time}`
 }
 
+function avatarTimeLabel(message) {
+  const stamp = Number(message?.createdAt)
+  if (Number.isFinite(stamp) && stamp > 0) {
+    const date = new Date(stamp)
+    return [date.getHours(), date.getMinutes(), date.getSeconds()]
+      .map((value) => String(value).padStart(2, '0'))
+      .join(':')
+  }
+  const time = String(message?.time || '').trim()
+  return time ? (time.split(':').length >= 3 ? time : time + ':00') : ''
+}
+
 function previewOf(c) {
   const m = lastMsg(c)
-  if (m.type === 'transfer') return `[转账] ¥${m.amount}`
-  if (m.type === 'redpacket') return `[红包] ¥${m.amount}`
+  if (m.type === 'transfer' || m.type === 'redpacket') return `[转账] ¥${m.transferAmount ?? m.rpAmount ?? m.amount}`
   if (m.type === 'photo') return '[图片]'
   if (m.type === 'location') return '[位置]'
   if (m.type === 'file') return '[文件]'
   if (m.type === 'gift') return '[礼物]'
   if (m.type === 'wishOrder') return `[许愿订单] ${m.wishOrder?.no || ''}`.trim()
   if (m.type === 'call') return m.text
+  if (m.type === 'ask') return '[问问他] ' + (m.text || '')
   if (m.type === 'sticker') return '[表情包]'
+  if (m.type === 'media') return '[表情包][图片]'
   if (m.type === 'voice') return m.text || '[语音]'
+  if (m.type === 'listenInvite') return '[一起听邀请]'
+  if (m.type === 'songPush') return `[推歌] ${m.trackName || m.text || ''}`.trim()
   return m.text
 }
 
@@ -416,7 +452,9 @@ function wishMessageStatusLabel(status) {
   }[status] || status
 }
 function wishMessageSummary(message) {
-  return (message.wishOrder?.items || []).map((item) => `${item.name} × ${item.qty}`).join('；')
+  const items = message?.wishOrder?.items
+  if (!Array.isArray(items)) return ''
+  return items.filter((item) => item && typeof item === 'object').map((item) => `${item.name || '商品'} × ${item.qty || 1}`).join('；')
 }
 function openWishOrderMessage(message) {
   const id = String(message?.wishOrder?.id || '')
@@ -426,14 +464,10 @@ function openWishOrderMessage(message) {
 }
 
 const chatPlaceholder = computed(() => {
-  if (batchSendMode.value) {
-    return settings.enterForNewline
-      ? '输入要预存的消息…（Ctrl + Enter 预存）'
-      : '输入要预存的消息…（Enter 预存）'
-  }
+  if (!batchSendMode.value) return ''
   return settings.enterForNewline
-    ? '说点什么…（Enter 换行，Ctrl + Enter 发送）'
-    : '说点什么…（Enter 发送）'
+    ? '输入要预存的消息…（Ctrl + Enter 预存）'
+    : '输入要预存的消息…（Enter 预存）'
 })
 
 function resizeComposer() {
@@ -467,12 +501,16 @@ function outgoingPreview(payload) {
   if (!payload) return ''
   if (payload.type === 'photo') return payload.text ? `[照片] ${payload.text}` : '[照片]'
   if (payload.type === 'sticker') return '[表情包]'
-  if (payload.type === 'transfer') return `[转账] ¥${payload.amount} ${payload.text || ''}`.trim()
-  if (payload.type === 'redpacket') return `[红包] ¥${payload.amount} ${payload.text || ''}`.trim()
+  if (payload.type === 'media') return '[表情包][图片]'
+  if (payload.type === 'transfer') return `[转账] ¥${payload.transferAmount ?? payload.amount} ${payload.transferNote || payload.text || ''}`.trim()
+  if (payload.type === 'redpacket') return `[转账] ¥${payload.transferAmount ?? payload.rpAmount ?? payload.amount} ${payload.transferNote || payload.rpWish || payload.text || ''}`.trim()
   if (payload.type === 'location') return `[位置] ${payload.text || ''}`.trim()
   if (payload.type === 'gift') return `[礼物] ${payload.text || ''}`.trim()
   if (payload.type === 'nudge') return payload.text || '[拍一拍]'
   if (payload.type === 'voice') return payload.text || '[语音]'
+  if (payload.type === 'listenInvite') return '[一起听邀请]'
+  if (payload.type === 'songPush') return `[推歌] ${payload.trackName || payload.text || ''}`.trim()
+  if (payload.type === 'ask') return `[问问他] ${payload.text || ''}`.trim()
   return payload.text || '[消息]'
 }
 
@@ -559,6 +597,12 @@ function openPhotoPreview(message) {
 
 function openChat(c) {
   openChatById(c.id)
+  const auto = settings.contactAutoSettings?.[c.id] || {}
+  if (auto.forceOpenLetterOn === true && Math.random() * 100 < Number(auto.forceOpenLetterChance ?? 20)) {
+    lettersForTab('incoming')
+      .filter((letter) => letter.contactId === c.id && !letter.read)
+      .forEach((letter) => markMailboxLetterRead(letter.id))
+  }
   menuOpen.value = false
   sheet.value = null
   scrollBottom()
@@ -576,6 +620,19 @@ function openConversation(conversation) {
   else openChat(conversation.item)
 }
 
+function openWorldSensePop() {
+  if (!active.value || activeIsGroup.value) return
+  cjPopOpen(active.value.id)
+}
+function toggleWorldSensePop() {
+  const pop = document.getElementById('cjPop')
+  if (pop && !pop.hidden) {
+    cjPopClose()
+    return
+  }
+  openWorldSensePop()
+}
+
 function backToConversationList() {
   closeChat()
   menuOpen.value = false
@@ -586,13 +643,33 @@ function backToConversationList() {
 
 function openActiveOptions() {
   if (!active.value) return
+  if (!activeIsGroup.value) {
+    contactSettingsOpen.value = true
+    return
+  }
   openOptions({
-    kind: activeIsGroup.value ? 'group' : 'contact',
+    kind: 'group',
     id: active.value.id,
     item: active.value,
     pinned: Boolean(active.value.pinned),
     muted: Boolean(active.value.muted),
   })
+}
+function openCallChooser() {
+  if (!active.value) return
+  if (chatState.call) {
+    flashChatNotice('当前已有正在进行的通话')
+    return
+  }
+  callChooserOpen.value = true
+}
+function chooseCallKind(kind) {
+  callChooserOpen.value = false
+  startCall(kind)
+}
+function handleContactSettingsDeleted() {
+  contactSettingsOpen.value = false
+  backToConversationList()
 }
 
 function toggleMember(id) {
@@ -783,12 +860,6 @@ function saveGroupOptions() {
   optionsOpen.value = false
 }
 
-function loadToolHistory() {
-  try { const value = JSON.parse(localStorage.getItem('zhengdu_decision_history_v1') || '[]'); return Array.isArray(value) ? value : [] } catch { return [] }
-}
-function saveToolHistory() {
-  try { localStorage.setItem('zhengdu_decision_history_v1', JSON.stringify(toolHistory.value.slice(0, settings.chatTools?.decisionHistoryLimit || 30))) } catch {}
-}
 function localMessageDate(message) {
   const date = new Date(Number(message?.createdAt) || Date.now())
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -797,65 +868,16 @@ function openChatTool(id) {
   activeChatTool.value = id
   menuOpen.value = false
   stickerOpen.value = false
-  decisionResult.value = ''
-  decisionThinking.value = false
   if (id === 'search') {
     searchKeyword.value = ''
     searchFrom.value = ''
     searchTo.value = ''
   }
-  if (id === 'decision') {
-    decisionCount.value = settings.chatTools?.decisionDefaultCount || 1
-    decisionDelay.value = settings.chatTools?.decisionDefaultSeconds || 2
-  }
 }
 function closeChatTool() {
   activeChatTool.value = ''
-  clearTimeout(decisionTimer)
-  decisionThinking.value = false
 }
-function startDecision() {
-  const question = decisionQuestion.value.trim()
-  const options = decisionOptions.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean)
-  if (!question) return
-  decisionThinking.value = true
-  decisionResult.value = ''
-  clearTimeout(decisionTimer)
-  const wait = Math.max(1, Math.min(10, Number(decisionDelay.value) || 2)) * 1000
-  decisionTimer = setTimeout(() => {
-    let result = ''
-    if (options.length) {
-      const max = Math.max(1, Math.min(options.length, Number(decisionCount.value) || 1))
-      const picked = new Set()
-      while (picked.size < max) picked.add(Math.floor(Math.random() * options.length))
-      result = [...picked].map((index) => options[index]).join('、')
-    } else {
-      result = ['可以', '不可以', '再想想', '也许可以'][Math.floor(Math.random() * 4)]
-    }
-    decisionResult.value = result
-    decisionThinking.value = false
-    toolHistory.value = [{ id: `decision-${Date.now()}`, question, result, ts: Date.now() }, ...toolHistory.value].slice(0, settings.chatTools?.decisionHistoryLimit || 30)
-    saveToolHistory()
-    if (activeIsGroup.value && active.value) {
-      const selected = groupMembersForTools.value.filter((member) => decisionGroupContactIds.value.includes(member.id))
-      const results = selected.map((member) => `${nameOf(member)}：${result}`)
-      for (const member of selected) sendGroupMemberMessage(active.value.id, member.id, `关于「${question}」，我选：${result}`)
-      decisionResult.value = results.join('；')
-    } else {
-      sendIncomingText(`关于「${question}」，我选：${result}`)
-    }
-  }, wait)
-}
-function sendDecisionToChat() {
-  if (!decisionResult.value) return
-  if (activeIsGroup.value && active.value) {
-    const [memberId] = decisionGroupContactIds.value
-    if (memberId) sendGroupMemberMessage(active.value.id, memberId, `帮我决定的结果：${decisionResult.value}`)
-    scrollBottom()
-    return
-  }
-  sendIncomingText(`帮我决定的结果：${decisionResult.value}`)
-}
+
 function jumpToSearchResult(message) {
   jumpToQuotedMessage({ messageId: message.id })
 }
@@ -886,18 +908,48 @@ function messageSourceLabels(message) {
   return [...new Set(labels)]
 }
 
+function worldSenseCardRows(message) {
+  const card = message?.wcard || {}
+  return [...(Array.isArray(card.ta) ? card.ta : []), ...(Array.isArray(card.you) ? card.you : [])]
+}
+function worldSenseCardSummary(message) {
+  const rows = worldSenseCardRows(message)
+  const text = rows.map((row) => String(row?.k || '') + '：' + String(row?.v || '')).join(' · ')
+  return ['[世界感知]', text, message?.wcard?.say || ''].filter(Boolean).join(' · ')
+}
+function calendarCardSummary(message) {
+  const card = message?.cal || {}
+  return ['[日历留言]', card.t ? `今天的心情是「${card.t}」` : '', card.note || '', ...(Array.isArray(card.cards) ? card.cards : [])].filter(Boolean).join(' · ')
+}
+function calendarCardTime(value) {
+  const date = new Date(Number(value) || Date.now())
+  return String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0')
+}
+function worldSenseCardTime(value) {
+  const date = new Date(Number(value) || Date.now())
+  return String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0')
+}
 function messageText(message) {
   if (!message) return ''
+  if (message.wcard) return worldSenseCardSummary(message)
+  if (message.type === 'ask') return `[问问他] ${message.text || ''}`.trim()
   if (message.type === 'sticker') return '[表情包]'
+  if (message.type === 'media') {
+    const media = Array.isArray(message.media) ? message.media : []
+    return media.filter((item) => item && typeof item === 'object').map((item) => item.kind === 'sticker' ? '[表情包]' : '[图片]').join('') || '[图片]'
+  }
   if (message.type === 'photo') return '[图片] ' + (message.text || '')
   if (message.type === 'voice') return message.text || '[语音]'
-  if (message.type === 'transfer') return `[转账] ¥${message.amount} ${message.text || ''}`
-  if (message.type === 'redpacket') return `[红包] ¥${message.amount} ${message.text || ''}`
+  if (message.type === 'transfer') return `[转账] ¥${message.transferAmount ?? message.amount} ${message.transferNote || message.text || ''}`.trim()
+  if (message.type === 'redpacket') return `[转账] ¥${message.transferAmount ?? message.rpAmount ?? message.amount} ${message.transferNote || message.rpWish || message.text || ''}`.trim()
+  if (message.type === 'listenInvite') return message.text || '邀请你一起听歌'
+  if (message.type === 'songPush') return message.text || `推了一首《${message.trackName || '一首歌'}》`
+  if (!message.text && (message.sourceGroup === '世界感知' || (Array.isArray(message.sourceLabels) && message.sourceLabels.includes('世界感知')))) return '[世界感知]'
   return message.text || ''
 }
-
 function translatableMessageText(message) {
   if (!message || message.type === 'sticker') return ''
+  if (message.type === 'media') return String(message.text || '').trim() === '[表情包][图片]' ? '' : String(message.text || '').trim()
   if (['photo', 'voice', 'transfer', 'redpacket'].includes(message.type)) {
     return String(message.text || '').trim()
   }
@@ -916,6 +968,68 @@ function senderNameFor(message) {
   return nameOf(active.value)
 }
 
+function recalledPeekText(message) {
+  const text = String(message?.text || '').trim()
+  if (text && text !== '[表情包]') return text
+  const summary = messageText(message)
+  return summary && summary !== '[表情包]' ? summary : ''
+}
+function recalledPeekImage(message) {
+  if (message?.type === 'sticker' || message?.type === 'photo') return message.src || ''
+  return message?.giftImg || ''
+}
+function recallBatchMessages(message) {
+  const messages = active.value?.messages || []
+  if (!message?.sendBatchId) return [message]
+  return messages.filter((item) => item && typeof item === 'object' && item.sendBatchId === message.sendBatchId && item.recalled)
+}
+function isRecallBatchAggregate(message) {
+  return Boolean(message?.recalled && message.sendBatchId && recallBatchMessages(message).length > 2)
+}
+function shouldRenderMessage(message) {
+  if (!message || typeof message !== 'object') return false
+  if (!isRecallBatchAggregate(message)) return true
+  return recallBatchMessages(message)[0]?.id === message.id
+}
+function recallBatchLines(message) {
+  return recallBatchMessages(message).map((item) => {
+    const text = recalledPeekText(item)
+    if (text) return text
+    return recalledPeekImage(item) ? (item.type === 'photo' ? '[图片]' : '[表情包]') : ''
+  }).filter(Boolean)
+}
+function recalledCanPeek(message) {
+  return isRecallBatchAggregate(message)
+    ? recallBatchLines(message).length > 0
+    : Boolean(recalledPeekText(message) || recalledPeekImage(message))
+}
+function isRecalledPeekOpen(message) {
+  return Boolean(message?.id && recalledPeekOpen.value[message.id])
+}
+function toggleRecalledPeek(message) {
+  if (!message?.id || !recalledCanPeek(message)) return
+  recalledPeekOpen.value = { ...recalledPeekOpen.value, [message.id]: !recalledPeekOpen.value[message.id] }
+  messageMenuOpen.value = false
+}
+function hasCardRetraction(message) {
+  return Boolean(Array.isArray(message?.cardSegments) && message.cardSegments.length > 1 && Array.isArray(message?.cardRetracted) && message.cardRetracted.length)
+}
+function liveCardText(message) {
+  if (!hasCardRetraction(message)) return message?.text || ''
+  return message.cardSegments.map((segment, index) => ({ segment, index })).filter((item) => !message.cardRetracted.includes(item.index)).map((item) => item.segment).join(' ') || '…'
+}
+function retractedCardSegments(message) {
+  return hasCardRetraction(message) ? message.cardSegments.filter((_, index) => message.cardRetracted.includes(index)) : []
+}
+function isCardRecallOpen(message) {
+  return Boolean(message?.id && cardRecallOpen.value[message.id])
+}
+function toggleCardRecall(message) {
+  if (!message?.id || !hasCardRetraction(message)) return
+  cardRecallOpen.value = { ...cardRecallOpen.value, [message.id]: !cardRecallOpen.value[message.id] }
+  messageMenuOpen.value = false
+}
+
 function toggleInlineActions(message) {
   if (message.recalled || multiSelectMode.value) return
   if (messageMenuOpen.value && messageTarget.value?.id === message.id) {
@@ -931,12 +1045,26 @@ function toggleInlineActions(message) {
   forwardMessagesList.value = []
 }
 
+function isFunctionCardMessage(message) {
+  return ['call', 'songPush', 'listenInvite'].includes(message?.type)
+}
+
 function handleMessageContentClick(message) {
   if (multiSelectMode.value) {
     toggleSelected(message.id)
     return
   }
+  if (isFunctionCardMessage(message)) return
   toggleInlineActions(message)
+}
+
+function callKindFromMessage(message) {
+  return String(message?.text || '').includes('视频通话') ? 'video' : 'voice'
+}
+
+function redialCallMessage(message) {
+  if (!active.value) return
+  startCall(callKindFromMessage(message))
 }
 
 function closeChatPopovers() {
@@ -945,12 +1073,35 @@ function closeChatPopovers() {
   messageMenuOpen.value = false
 }
 
+function quoteLeadForBy(quoteBy = '') {
+  if (!activeIsGroup.value) return '引用：'
+  if (quoteBy === 'me') return '引用 我：'
+  const contact = contactById(quoteBy)
+  return contact ? '引用 ' + contactDisplayName(contact) + '：' : '引用：'
+}
+function quoteModelForMessage(message) {
+  if (!message?.quote) return null
+  const raw = message.quote
+  const rawObject = raw && typeof raw === 'object' ? raw : null
+  const quoteId = String(rawObject?.messageId || message.quoteId || message.quoteImgId || '')
+  const quoteBy = rawObject?.sender ? '' : String(message.quoteBy || '')
+  const source = (active.value?.messages || []).find((item) => item && typeof item === 'object' && String(item.id) === quoteId)
+  const image = source?.type === 'sticker' || source?.type === 'photo' ? source.src || '' : ''
+  let body = rawObject ? String(rawObject.text || '') : String(raw || '')
+  if (image && (body === '[表情包]' || body === '[图片]')) body = ''
+  return { quoteId, quoteImgId: String(message.quoteImgId || ''), quoteBy, text: body, image }
+}
+function quoteLeadForMessage(message) {
+  return quoteLeadForBy(message?.quoteBy)
+}
 function jumpToQuotedMessage(quote) {
   if (!active.value || !chatRef.value || !quote) return
-  const messages = active.value.messages
-  let targetMessage = messages.find((message) => message.id === quote.messageId)
+  const messages = (active.value.messages || []).filter((message) => message && typeof message === 'object')
+  const quoteId = typeof quote === 'string' ? quote : (quote.quoteId || quote.messageId || quote.quoteImgId || '')
+  let targetMessage = messages.find((message) => String(message.id) === String(quoteId))
   if (!targetMessage && quote.text) {
-    targetMessage = messages.find((message) => messageText(message) === quote.text)
+    targetMessage = messages.find((message) => !message.recalled && messageText(message) === quote.text)
+      || messages.find((message) => !message.recalled && messageText(message).includes(quote.text))
   }
   if (!targetMessage) {
     chatNotice.value = '被引用的消息已不存在'
@@ -982,7 +1133,6 @@ function runMessageAction(key) {
   else if (key === 'quote') quoteMessage()
   else if (key === 'forward') openForward([messageTarget.value])
   else if (key === 'multi') startMultiSelect()
-  else if (key === 'interpret') interpretMessage()
   else if (key === 'recall') recallCurrentMessage()
   else if (key === 'delete') deleteCurrentMessage()
 }
@@ -1020,7 +1170,7 @@ async function translateMessage() {
 
   infoLoading.value = true
   try {
-    const result = await translateText(text, { aiConfig: settings.ai })
+    const result = await translateText(text)
     infoTitle.value = `翻译 · ${languageLabel(result.sourceLanguage)} → ${languageLabel(result.targetLanguage)}`
     infoText.value = result.text
   } catch (error) {
@@ -1030,54 +1180,19 @@ async function translateMessage() {
   }
 }
 
-async function interpretMessage() {
-  const message = messageTarget.value
-  const text = messageText(message)
-  inlineActionMode.value = 'result'
-  infoTitle.value = '消息解读'
-  infoText.value = ''
-
-  if (isAiScopeEnabled(settings.ai, 'chat')) {
-    const roleContact = activeIsGroup.value
-      ? chatState.contacts.find((item) => (active.value?.memberIds || []).includes(item.id))
-      : active.value
-    infoTitle.value = 'AI 消息解读'
-    infoLoading.value = true
-    try {
-      infoText.value = await requestAiInterpretation(settings.ai, {
-        characterName: roleContact ? contactDisplayName(roleContact) : 'TA',
-        backstory: roleContact?.backstory || '',
-        contentType: '聊天消息',
-        content: text,
-      })
-    } catch (error) {
-      infoText.value = error.message || 'AI 解读失败，请检查设置 → AI接入'
-    } finally {
-      infoLoading.value = false
-    }
-    return
-  }
-
-  infoLoading.value = false
-  if (/想你|喜欢|爱|抱|亲/.test(text)) {
-    infoText.value = '这句话带有明显的亲近和在意，像是在表达想念或撒娇。'
-  } else if (/[？?]/.test(text)) {
-    infoText.value = '这是一句询问，对方可能在等你的回应或确认。'
-  } else if (/[！!]/.test(text)) {
-    infoText.value = '语气比较直接，情绪表达偏强烈。'
-  } else if (text.length <= 6) {
-    infoText.value = '句子很短，更像随口回应，语气轻松。'
-  } else {
-    infoText.value = '这是一句日常分享或陈述，整体语气比较平稳。'
-  }
-}
-
 function quoteMessage() {
   const message = messageTarget.value
+  if (isFunctionCardMessage(message)) {
+    messageMenuOpen.value = false
+    return
+  }
+  const fields = buildQuoteFields(message)
   quoteTarget.value = {
-    messageId: message?.id || '',
+    ...fields,
+    messageId: fields.quoteId,
     sender: senderNameFor(message),
-    text: messageText(message),
+    text: fields.quote,
+    image: message?.type === 'sticker' || message?.type === 'photo' ? message.src || '' : '',
   }
   messageMenuOpen.value = false
 }
@@ -1135,10 +1250,14 @@ function recallCurrentMessage() {
 function send() {
   const text = draft.value.trim()
   if (!text) return
+  const quote = quoteTarget.value
   dispatchOutgoing({
     type: 'text',
     text,
-    quote: quoteTarget.value ? { ...quoteTarget.value } : null,
+    quote: quote?.quote || null,
+    quoteBy: quote?.quoteBy || '',
+    quoteImgId: quote?.quoteImgId || '',
+    quoteId: quote?.quoteId || '',
   })
   draft.value = ''
   quoteTarget.value = null
@@ -1155,62 +1274,198 @@ function toggleMenu() {
 }
 
 function openSheet(kind) {
+  if (!active.value) return
   menuOpen.value = false
   sheet.value = kind
-  amount.value = ''
-  note.value = ''
-  placeName.value = ''
-  giftName.value = ''
-  giftPrice.value = ''
-  groupGiftRecipientId.value = activeIsGroup.value ? (groupMembersForTools.value[0]?.id || '') : ''
-  groupTransferRecipientId.value = activeIsGroup.value ? (groupMembersForTools.value[0]?.id || '') : ''
 }
 
-function confirmSheet() {
-  if (!active.value || !sheet.value) return
-  const kind = sheet.value
+function scheduleTransferSettlement(message) {
+  if (!message) return
+  window.setTimeout(() => {
+    const status = message.transferStatus || message.rpStatus || 'pending'
+    if (!message || status !== 'pending') return
+    if (Math.random() < 0.15) {
+      message.transferStatus = 'returned'
+      message.transferReturnedAt = Date.now()
+      if ('rpStatus' in message) message.rpStatus = 'returned'
+    } else {
+      message.transferStatus = 'received'
+      message.transferOpenedAt = Date.now()
+      if ('rpStatus' in message) message.rpStatus = 'received'
+    }
+    saveChatDataNow()
+  }, 2600 + Math.random() * 2800)
+}
 
-  if (kind === 'transfer') {
-    const value = parseFloat(amount.value)
-    if (!Number.isFinite(value) || value <= 0) return
+function sendTransfer(payload) {
+  if (!active.value || !payload) return
+  const isGroup = activeIsGroup.value
+  const amountNumber = Math.max(0, Number(payload.amountNumber) || 0)
+  const note = String(payload.wish || '').trim() || '心意'
+  const cardPayload = {
+    type: 'transfer',
+    amount: amountNumber.toFixed(2),
+    transferAmount: amountNumber,
+    text: note,
+    transferNote: note,
+    transferStatus: 'pending',
+    transferTs: Date.now(),
+  }
+
+  if (isGroup) {
+    const member = groupMembersForTools.value.find((item) => item.id === payload.recipientId) || groupMembersForTools.value[0]
+    if (!member) return
     dispatchOutgoing({
-      type: 'transfer',
-      amount: value.toFixed(2),
-      text: note.value.trim() || '一点心意',
-      transferRecipientId: activeIsGroup.value ? groupTransferRecipient.value?.id || '' : 'me',
-      transferRecipientName: activeIsGroup.value ? nameOf(groupTransferRecipient.value) : '我',
-      transferRecipientKind: activeIsGroup.value ? 'contact' : 'user',
+      ...cardPayload,
+      transferRecipientId: member.id,
+      transferRecipientName: nameOf(member),
+      transferRecipientKind: 'contact',
     })
-  } else if (kind === 'location') {
-    const place = placeName.value.trim()
-    if (!place) return
-    dispatchOutgoing({ type: 'location', text: place })
-  } else if (kind === 'gift') {
-    const name = giftName.value.trim()
-    if (!name) return
-    const option = giftNameOptions.value.find((item) => item.text === name)
-    const price = Math.max(0, Number(giftPrice.value) || 0)
-    dispatchOutgoing({
-      type: 'gift',
-      text: name,
-      giftName: name,
-      note: note.value.trim(),
-      giftWish: note.value.trim() || '一份小小的心意',
-      giftEmoji: option?.emoji || '🎁',
-      giftPrice: price,
-      giftCat: 'custom',
-      giftSelf: false,
-      giftRecipientId: activeIsGroup.value ? groupGiftRecipient.value?.id || '' : '',
-      giftRecipientName: activeIsGroup.value ? nameOf(groupGiftRecipient.value) : '',
-      giftSourceGroup: option ? `${option.source} · 礼物` : '我的字卡 · 礼物',
-    })
+  } else {
+    const before = active.value.messages?.length || 0
+    dispatchOutgoing(cardPayload)
+    if (!batchSendMode.value && (active.value.messages?.length || 0) > before) {
+      const sent = active.value.messages[active.value.messages.length - 1]
+      if (sent?.type === 'transfer') scheduleTransferSettlement(sent)
+    }
   }
 
   sheet.value = null
   menuOpen.value = false
-  scrollBottom()
+  nextTick(scrollBottom)
+}
+function sendGiftFromPanel(payload) {
+  if (!active.value || !payload?.gift) return
+  const gift = payload.gift
+  const isGroup = activeIsGroup.value
+  const recipient = isGroup
+    ? (groupMembersForTools.value.find((item) => item.id === payload.recipientId) || groupMembersForTools.value[0])
+    : active.value
+  if (!recipient) return
+  const wish = String(payload.wish || gift.wish || '心意').trim() || '心意'
+  const entry = recordGiftBox(gift, 'out', wish, isGroup ? recipient.id : active.value.id)
+  dispatchOutgoing({
+    type: 'gift',
+    text: gift.name,
+    giftName: gift.name,
+    giftWish: wish,
+    note: wish,
+    giftEmoji: gift.emoji || '🎁',
+    giftImg: gift.img || '',
+    giftPrice: Math.max(0, Number(gift.price) || 0),
+    giftCat: gift.cat || '关怀',
+    giftSelf: false,
+    giftStatus: 'accepted',
+    giftBoxId: entry?.id || '',
+    giftRecipientId: isGroup ? recipient.id : '',
+    giftRecipientName: isGroup ? nameOf(recipient) : '',
+    giftSourceGroup: `我想要这个！ · ${gift.cat || '礼物'}`,
+  })
+  sheet.value = null
+  menuOpen.value = false
+  nextTick(scrollBottom)
 }
 
+function transferStatusOf(message) {
+  return message?.transferStatus || message?.rpStatus || 'pending'
+}
+
+function openTransferDetail(message) {
+  if (!message) return
+  transferDetailMessage.value = message
+}
+function closeTransferDetail() {
+  transferDetailMessage.value = null
+}
+function canRespondToTransfer(message) {
+  return Boolean(message && message.from !== 'me' && transferStatusOf(message) === 'pending')
+}
+function respondTransfer(status) {
+  const message = transferDetailMessage.value
+  if (!message || !canRespondToTransfer(message)) return
+  if (!['received', 'returned'].includes(status)) return
+  message.transferStatus = status
+  if ('rpStatus' in message) message.rpStatus = status
+  if (status === 'received') message.transferOpenedAt = Date.now()
+  else message.transferReturnedAt = Date.now()
+  saveChatDataNow()
+  const text = status === 'received' ? '已接受转账' : '已退回转账'
+  chatNotice.value = text
+  window.setTimeout(() => { if (chatNotice.value === text) chatNotice.value = '' }, 1800)
+  window.setTimeout(closeTransferDetail, 420)
+}
+
+function transferAmountText(message) {
+  return Number(message?.transferAmount ?? message?.rpAmount ?? message?.amount ?? 0).toFixed(2)
+}
+
+function transferNoteText(message) {
+  return message?.transferNote || message?.rpWish || message?.text || '心意'
+}
+
+function transferSideLabel(message) {
+  if (message?.from === 'me') return '我'
+  if (activeIsGroup.value && message?.senderName) return message.senderName
+  return nameOf(active.value)
+}
+
+function transferStatusLabel(message) {
+  const status = transferStatusOf(message)
+  if (status === 'received') return '已收款'
+  if (status === 'returned') return '已退回'
+  if (status === 'expired') return '已过期'
+  return message?.from === 'me' ? '待TA收款' : '待收款'
+}
+
+function giftNoteOf(message) {
+  return String(message?.giftWish || message?.note || '').trim()
+}
+function giftStatusOf(message) {
+  const status = String(message?.giftStatus || '').trim()
+  if (['accepted', 'rejected'].includes(status)) return status
+  return message?.from === 'me' ? 'accepted' : 'pending'
+}
+function giftStatusLabel(message) {
+  const status = giftStatusOf(message)
+  if (status === 'accepted') return '已收下'
+  if (status === 'rejected') return '已拒收'
+  return '待接收'
+}
+function giftSenderLabel(message) {
+  if (!message) return ''
+  if (message.from === 'me') return '你'
+  if (activeIsGroup.value && message.senderName) return message.senderName
+  return active.value ? nameOf(active.value) : '对方'
+}
+function giftCardTitle(message) {
+  const name = message?.giftName || message?.text || '礼物'
+  if (message?.from === 'me') {
+    const recipient = message?.giftRecipientName || (activeIsGroup.value ? 'TA' : (active.value ? nameOf(active.value) : 'TA'))
+    return `你 给 ${recipient} 赠送了「${name}」`
+  }
+  return `${giftSenderLabel(message)} 给你赠送了「${name}」`
+}
+function canRespondToGift(message) {
+  return Boolean(message && message.from !== 'me' && giftStatusOf(message) === 'pending')
+}
+function openGiftDetail(message) {
+  if (!message) return
+  giftDetailMessage.value = message
+}
+function closeGiftDetail() {
+  giftDetailMessage.value = null
+}
+function respondGift(status) {
+  const message = giftDetailMessage.value
+  if (!message || !canRespondToGift(message)) return
+  if (!['accepted', 'rejected'].includes(status)) return
+  message.giftStatus = status
+  if (status === 'accepted' && message.giftBoxId) claimGiftBoxEntry(message.giftBoxId)
+  saveChatDataNow()
+  chatNotice.value = status === 'accepted' ? '已收下这份心意' : '已拒收，礼物退回去了'
+  window.setTimeout(() => { if (chatNotice.value === (status === 'accepted' ? '已收下这份心意' : '已拒收，礼物退回去了')) chatNotice.value = '' }, 1800)
+  window.setTimeout(closeGiftDetail, 420)
+}
 function pickPhotos() {
   photoInput.value?.click()
 }
@@ -1222,17 +1477,26 @@ async function onPhotoFiles(event) {
   event.target.value = ''
   if (!files.length || !active.value) return
   menuOpen.value = false
+  let firstPhoto = true
   for (const file of files) {
     try {
       const src = await imageFileToDataUrl(file, 1600, 0.84)
       if (!src) continue
-      dispatchOutgoing({
-        type: 'photo',
-        src,
-        text: file.name.replace(/\.[^.]+$/, '') || '照片',
-      })
+      const typed = draft.value.trim()
+      if (settings.mergeTextImage && firstPhoto && typed) {
+        dispatchOutgoing({ type: 'photo', src, text: typed })
+        draft.value = ''
+        nextTick(resizeComposer)
+      } else {
+        dispatchOutgoing({
+          type: 'photo',
+          src,
+          text: file.name.replace(/\.[^.]+$/, '') || '\u7167\u7247',
+        })
+      }
+      firstPhoto = false
     } catch (e) {
-      console.warn('照片发送失败：', e)
+      console.warn('\u7167\u7247\u53d1\u9001\u5931\u8d25\uff1a', e)
     }
   }
   scrollBottom()
@@ -1268,6 +1532,78 @@ function addCustomNudgeSymbol() {
   customNudgeSymbolInput.value = ''
 }
 
+function listenInviteOfMessage(message) {
+  const inviteId = String(message?.inviteId || '')
+  if (!inviteId) return null
+  return (Array.isArray(musicState.invites) ? musicState.invites : [])
+    .find((invite) => String(invite?.id || '') === inviteId) || null
+}
+function listenInviteStatus(message) {
+  return String(listenInviteOfMessage(message)?.status || message?.status || 'waiting')
+}
+function isListenInviteWaiting(message) {
+  return listenInviteStatus(message) === 'waiting'
+}
+function listenInviteTrackLine(message) {
+  const invite = listenInviteOfMessage(message)
+  const name = String(invite?.trackName || message?.trackName || '').trim()
+  if (!name) return '随机播放一首歌'
+  const artist = String(invite?.artist || message?.artist || '').trim()
+  return artist ? `《${name}》 · ${artist}` : `《${name}》`
+}
+function listenInviteStatusText(message) {
+  const status = listenInviteStatus(message)
+  if (status === 'accepted') return message?.from === 'me' ? '对方已接受 · 正在一起听' : '已同意 · 正在一起听'
+  if (status === 'declined') return message?.from === 'me' ? '对方婉拒了邀请' : '这次没有答应'
+  if (status === 'later') return '先放一放 · 等会儿再听'
+  if (status === 'cancelled') return '邀请已取消'
+  if (status === 'empty') return '曲库为空，暂时没法一起听'
+  return message?.from === 'me' ? '等待对方接受邀请' : '等待你回话'
+}
+function inviteListenTogether() {
+  if (!active.value) return
+  if (activeIsGroup.value) {
+    flashChatNotice('一起听歌暂只支持单聊')
+    return
+  }
+  if (!musicState.library.length) {
+    flashChatNotice('曲库还是空的，先往音乐 APP 添加歌曲')
+    return
+  }
+  menuOpen.value = false
+  const invite = createOutgoingListenInvite(active.value.id)
+  if (!invite) {
+    flashChatNotice('当前无法发起一起听歌邀请')
+    return
+  }
+  scrollBottom()
+}
+function answerListenInviteFromMessage(message, answer) {
+  const invite = listenInviteOfMessage(message)
+  const inviteId = invite?.id || message?.inviteId
+  if (!inviteId) return
+  if (!answerMusicInvite(inviteId, answer)) flashChatNotice('这条邀请已经处理过了')
+}
+function cancelListenInviteFromMessage(message) {
+  const invite = listenInviteOfMessage(message)
+  const inviteId = invite?.id || message?.inviteId
+  if (!inviteId) return
+  if (cancelListenInvite(inviteId)) flashChatNotice('已取消一起听邀请')
+}
+async function playPushedSong(message) {
+  const track = trackById(String(message?.trackId || ''))
+  if (!track) {
+    flashChatNotice('这首歌已经不在曲库里了')
+    return
+  }
+  const ok = await playTrack(track.id)
+  if (!ok) {
+    flashChatNotice('这首歌暂时播放不了')
+    return
+  }
+  go('music')
+}
+
 function confirmNudge() {
   if (!active.value) return
   dispatchOutgoing({ type: 'nudge', text: nudgePreview.value, nudgeTargetId: activeIsGroup.value ? nudgeTargetContact.value?.id || '' : '', nudgeTargetName: nudgeTargetName.value })
@@ -1283,6 +1619,7 @@ function startCall(kind) {
     openGroupCallPicker(kind)
     return
   }
+  refreshWorldSense()
   const started = startOutgoingCall(kind)
   if (!started) flashChatNotice('当前已有正在进行的通话')
 }
@@ -1329,6 +1666,7 @@ watch(
 )
 
 onMounted(() => {
+  worldSenseTimer = setInterval(() => { worldSenseClock.value += 1 }, 30000)
   refreshUnread()
   if (activeId.value) markRead(activeId.value)
   if (chatState.activeGroupId) {
@@ -1351,6 +1689,10 @@ onMounted(() => {
       runChatToolAction(pendingTool.id)
     })
   }
+})
+
+onUnmounted(() => {
+  if (worldSenseTimer) clearInterval(worldSenseTimer)
 })
 </script>
 
@@ -1392,17 +1734,26 @@ onMounted(() => {
         <template v-if="active">
           <div class="echoes-chat-header chat-head">
             <button class="chat-back" type="button" aria-label="返回联系人列表" @click="backToConversationList"><LineGlyph type="back" /></button>
-            <span class="avatar chat-contact-avatar" :class="{ 'echoes-avatar-other': !activeIsGroup }" :data-avatar-frame-skin-id="activeIsGroup ? 'none' : avatarFrameSkinOf(active)" :style="{ background: active.color }">
-              <img v-if="avatarImageOf(active)" :src="avatarImageOf(active)" alt="" />
-              <template v-else>{{ active.avatar }}</template>
-              <img v-if="active.avatarFrame" class="avatar-frame" :src="active.avatarFrame" :style="avatarFrameStyle(active)" alt="" />
-            </span>
             <div class="chat-head-main">
               <h2>{{ nameOf(active) }}</h2>
-              <span v-if="selectingCards">{{ settings.typingIndicatorText || '正在挑选字卡' }}</span>
+              <span v-if="selectingCards" class="typing-indicator">
+                <i></i><i></i><i></i>
+                <em>{{ settings.typingIndicatorText || '正在挑选字卡' }}</em>
+              </span>
+              <button
+                v-else-if="!activeIsGroup && activeWorldSenseStatus"
+                id="cjChip"
+                class="cj-chip"
+                type="button"
+                aria-label="世界感知速览"
+                @click.stop="toggleWorldSensePop"
+              >{{ activeWorldSenseStatus }}</button>
               <span v-else-if="activeIsGroup">{{ groupMembers(active).length + 1 }} 位成员</span>
             </div>
-            <button class="chat-head-options" type="button" aria-label="聊天设置" @click="openActiveOptions">···</button>
+            <button class="chat-head-options clean-header-icon" type="button" aria-label="打电话" title="打电话" @click.stop="openCallChooser">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+            </button>
+            <button class="chat-head-options clean-header-icon" type="button" aria-label="联系人设置" @click.stop="openActiveOptions">···</button>
           </div>
 
           <button
@@ -1442,14 +1793,7 @@ onMounted(() => {
                加载更早记录（{{ hiddenMessageCount }} 条）
             </button>
             <template v-for="m in visibleMessages" :key="m.id">
-              <div class="chat-message-item" :data-message-id="m.id">
-              <div
-                v-if="visibleMessageTimeIds.has(m.id)"
-                class="echoes-timestamp"
-              >
-                {{ formatConversationTime(m) }}
-              </div>
-
+              <div v-show="shouldRenderMessage(m)" class="chat-message-item" :data-message-id="m.id">
               <div
                 v-if="messageMenuOpen && messageTarget?.id === m.id"
                 class="inline-message-actions"
@@ -1492,9 +1836,40 @@ onMounted(() => {
                 </template>
               </div>
 
-              <div v-if="m.recalled" class="call-row" :data-message-id="m.id">
-                <div class="echoes-narrator">
-                  {{ m.from === 'me' ? '你' : senderNameFor(m) }}撤回了一条消息
+              <div
+                v-if="m.recalled"
+                class="msg recalled-message"
+                :class="[m.from === 'me' ? 'echoes-msg-user me' : 'echoes-msg-other other']"
+                :data-message-id="m.id"
+              >
+                <span class="chat-avatar-column">
+                  <span
+                    class="avatar"
+                    :class="m.from === 'me' ? 'echoes-avatar-user' : 'echoes-avatar-other'"
+                    :data-avatar-frame-skin-id="messageAvatarFrameSkin(m)"
+                    :style="m.from === 'other' ? { background: activeIsGroup ? (m.senderColor || active.color) : active.color } : {}"
+                  >
+                    <img v-if="m.from === 'other' && (activeIsGroup ? m.senderAvatarImage : avatarImageOf(active))" :src="activeIsGroup ? m.senderAvatarImage : avatarImageOf(active)" alt="" />
+                    <img v-else-if="m.from === 'me' && meAvatarImage()" :src="meAvatarImage()" alt="" />
+                    <template v-else>{{ m.from === 'me' ? '我' : (activeIsGroup ? (m.senderAvatar || '群') : active.avatar) }}</template>
+                  </span>
+                  <time class="chat-avatar-time">{{ avatarTimeLabel(m) }}</time>
+                </span>
+                <div class="message-content" @click.stop="toggleRecalledPeek(m)">
+                  <div class="recall-message-stack">
+                    <div class="bubble recalled recall-bubble" :class="[m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other', { clickable: recalledCanPeek(m), expanded: isRecalledPeekOpen(m) }]">
+                      <span class="recall-label">{{ m.from === 'me' ? '你' : '对方' }}撤回了一条消息</span>
+                      <div v-if="isRecalledPeekOpen(m)" class="recall-peek-inline recall-inline-content">
+                        <template v-if="isRecallBatchAggregate(m)">
+                          <span v-for="(line, index) in recallBatchLines(m)" :key="index" class="recall-peek-line">{{ line }}</span>
+                        </template>
+                        <template v-else>
+                          <span v-if="recalledPeekText(m)" class="recall-peek-text">{{ recalledPeekText(m) }}</span>
+                          <SafeImage v-if="recalledPeekImage(m)" :src="recalledPeekImage(m)" alt="撤回的图片" class="recall-peek-image" />
+                        </template>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -1515,7 +1890,7 @@ onMounted(() => {
                   {
                     selecting: multiSelectMode,
                     selected: selectedMessageIds.includes(m.id),
-                    'media-message': m.type === 'sticker' || m.type === 'photo',
+                    'media-message': m.type === 'sticker' || m.type === 'photo' || m.type === 'media',
                     'transfer-message': m.type === 'transfer' || m.type === 'redpacket',
                     'gift-message': m.type === 'gift',
                     'has-msg-meta': messageSourceLabels(m).length > 0,
@@ -1523,6 +1898,7 @@ onMounted(() => {
                 ]"
                 :data-message-id="m.id"
               >
+                <span class="chat-avatar-column">
                 <span
                   class="avatar"
                   :class="m.from === 'me' ? 'echoes-avatar-user' : 'echoes-avatar-other'"
@@ -1555,6 +1931,8 @@ onMounted(() => {
                     alt=""
                   />
                 </span>
+                <time class="chat-avatar-time">{{ avatarTimeLabel(m) }}</time>
+                </span>
                 <span v-if="activeIsGroup && m.from === 'other'" class="msg-sender">{{ m.senderName }}</span>
                 <span v-if="m.forwarded" class="forwarded-tag">转发</span>
 
@@ -1563,25 +1941,155 @@ onMounted(() => {
                   @click.stop="handleMessageContentClick(m)"
                   @contextmenu.prevent.stop="handleMessageContentClick(m)"
                 >
+                  <div v-if="hasCardRetraction(m)" class="recall-message-stack card-recall-stack">
+                    <div class="bubble" :class="m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other'">
+                      {{ liveCardText(m) }}
+                      <button type="button" class="card-recall-toggle" :aria-expanded="isCardRecallOpen(m)" @click.stop="toggleCardRecall(m)">撤回了 {{ retractedCardSegments(m).length }} 张字卡 {{ isCardRecallOpen(m) ? '▴' : '▾' }}</button>
+                    </div>
+                    <div v-if="isCardRecallOpen(m)" class="bubble card-recall-detail" :class="m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other'" @click.stop="toggleCardRecall(m)">
+                      <span v-for="(segment, index) in retractedCardSegments(m)" :key="index" class="card-recall-row">（已撤回）{{ segment }}</span>
+                    </div>
+                  </div>
+
+                  <!-- 世界感知字卡 -->
+                  <div v-else-if="m.wcard" class="message-bubble-wrap world-sense-card-wrap">
+                    <div class="bubble cjw-card" :class="m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other'">
+                      <div class="cjw-hd">
+                        <span class="cjw-t">世界感知</span>
+                        <span class="cjw-who">{{ m.wcard.who || senderNameFor(m) }}</span>
+                        <span class="cjw-at">{{ worldSenseCardTime(m.wcard.at) }}</span>
+                      </div>
+                      <div class="cjw-ta">
+                        <div v-for="(row, index) in (m.wcard.ta || [])" :key="'ta-' + index" class="cjw-row">
+                          <span class="cjw-k">{{ row.k }}</span><span class="cjw-v">{{ row.v }}</span>
+                        </div>
+                      </div>
+                      <div v-if="(m.wcard.you || []).length" class="cjw-you">
+                        <div class="cjw-shd"><b>你</b><i>TA 读到的你</i></div>
+                        <div v-for="(row, index) in (m.wcard.you || [])" :key="'you-' + index" class="cjw-row">
+                          <span class="cjw-k">{{ row.k }}</span><span class="cjw-v">{{ row.v }}</span>
+                        </div>
+                      </div>
+                      <div v-if="m.wcard.say" class="cjw-say">
+                        <p class="cjw-say-t">{{ m.wcard.say }}</p>
+                        <p class="cjw-say-at">TA 读你时说的 · {{ worldSenseCardTime(m.wcard.sayAt) }}</p>
+                      </div>
+                    </div>
+                    <span v-if="messageSourceLabels(m).length" class="msg-meta msg-meta-inline">
+                      <span v-for="label in messageSourceLabels(m)" :key="label" class="msg-source">{{ label }}</span>
+                    </span>
+                  </div>
+
+                  <!-- 日历留言卡 -->
+                  <div v-else-if="m.cal" class="message-bubble-wrap calendar-card-wrap">
+                    <div class="bubble cal-card" :class="m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other'">
+                      <div class="calc-hd"><span class="calc-t">日历留言</span><span v-if="m.cal.at" class="calc-at">{{ calendarCardTime(m.cal.at) }}</span></div>
+                      <div class="calc-bd">
+                        <div v-if="m.cal.t" class="calc-mood"><span class="calc-emj">{{ m.cal.e || '' }}</span><span class="calc-mword">今天的心情是「{{ m.cal.t }}」</span></div>
+                        <p v-if="m.cal.note" class="calc-note">{{ m.cal.note }}</p>
+                        <p v-for="(card, index) in (m.cal.cards || [])" :key="'cal-' + index" class="calc-note calc-cardline">{{ card }}</p>
+                      </div>
+                    </div>
+                    <span v-if="messageSourceLabels(m).length" class="msg-meta msg-meta-inline">
+                      <span v-for="label in messageSourceLabels(m)" :key="label" class="msg-source">{{ label }}</span>
+                    </span>
+                  </div>
+
+                  <!-- 一起听邀请卡 -->
+                  <div v-else-if="m.type === 'listenInvite'" class="message-bubble-wrap listen-invite-wrap">
+                    <div class="bubble listen-invite-bubble" :class="m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other'" @click.stop="go('music')">
+                      <div class="listen-invite-head">
+                        <span class="listen-invite-icon" aria-hidden="true">♪</span>
+                        <span class="listen-invite-copy">
+                          <strong>{{ m.from === 'me' ? '邀请一起听歌' : '想和你一起听歌' }}</strong>
+                          <small>{{ listenInviteTrackLine(m) }}</small>
+                        </span>
+                      </div>
+                      <p class="listen-invite-status">{{ listenInviteStatusText(m) }}</p>
+                      <div v-if="isListenInviteWaiting(m) && m.from === 'other'" class="listen-invite-actions">
+                        <button type="button" class="primary" @click.stop="answerListenInviteFromMessage(m, 'accepted')">同意</button>
+                        <button type="button" @click.stop="answerListenInviteFromMessage(m, 'later')">等会儿</button>
+                        <button type="button" @click.stop="answerListenInviteFromMessage(m, 'declined')">拒绝</button>
+                      </div>
+                      <div v-else-if="isListenInviteWaiting(m) && m.from === 'me'" class="listen-invite-actions">
+                        <button type="button" @click.stop="cancelListenInviteFromMessage(m)">取消邀请</button>
+                      </div>
+                    </div>
+                    <span v-if="messageSourceLabels(m).length" class="msg-meta msg-meta-inline">
+                      <span v-for="label in messageSourceLabels(m)" :key="label" class="msg-source">{{ label }}</span>
+                    </span>
+                  </div>
+
+                  <!-- 联系人推歌卡 -->
+                  <div v-else-if="m.type === 'songPush'" class="message-bubble-wrap song-push-wrap">
+                    <div class="bubble song-push-bubble" :class="m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other'">
+                      <button
+                        type="button"
+                        class="song-push-card"
+                        :title="m.text || ''"
+                        :aria-label="m.text || ('播放《' + (m.trackName || '歌曲') + '》')"
+                        @click.stop="playPushedSong(m)"
+                      >
+                        <span class="song-push-cover">
+                          <SafeImage v-if="m.cover" :src="m.cover" alt="" />
+                          <template v-else>♪</template>
+                        </span>
+                        <span class="song-push-copy">
+                          <small>{{ m.from === 'me' ? '我推了一首' : 'TA 推了一首' }}</small>
+                          <strong>{{ m.trackName || '未命名歌曲' }}</strong>
+                          <em>{{ m.artist || '未知歌手' }}</em>
+                        </span>
+                        <span class="song-push-play" aria-hidden="true">▶</span>
+                      </button>
+                    </div>
+                    <span v-if="messageSourceLabels(m).length" class="msg-meta msg-meta-inline">
+                      <span v-for="label in messageSourceLabels(m)" :key="label" class="msg-source">{{ label }}</span>
+                    </span>
+                  </div>
+
+                  <!-- 通话记录：点击重新拨打，不按字卡气泡处理 -->
+                  <div v-else-if="m.type === 'call'" class="message-bubble-wrap call-function-wrap">
+                    <button
+                      type="button"
+                      class="call-function-card"
+                      :class="[`call-kind-${callKindFromMessage(m)}`, `transfer-skin-${settings.transferCardSkin}`]"
+                      @click.stop="redialCallMessage(m)"
+                    >
+                      <span class="call-function-icon" aria-hidden="true">{{ callKindFromMessage(m) === 'video' ? '▹' : '☎' }}</span>
+                      <span class="call-function-copy">
+                        <strong>{{ m.text }}</strong>
+                        <small>点击重新拨打</small>
+                      </span>
+                    </button>
+                  </div>
+
+                  <!-- 问问他：问答卡 -->
+                  <div v-else-if="m.type === 'ask'" class="message-bubble-wrap ask-message-wrap">
+                    <AskMessageCard :message="m" :partner-name="activeIsGroup ? (m.senderName || nameOf(active)) : nameOf(active)" />
+                  </div>
+
                   <!-- 文本气泡 -->
                   <div
-                    v-if="!m.type || m.type === 'text' || m.type === 'call' || m.type === 'voice'"
-                    class="bubble"
-                    :class="[
-                      m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other',
-                      { 'call-message-bubble': m.type === 'call' },
-                    ]"
+                    v-else-if="!m.type || m.type === 'text' || m.type === 'voice'"
+                    class="message-bubble-wrap"
                   >
-                    <button
-                      v-if="m.quote"
-                      class="quoted-message"
-                      type="button"
-                      @click.stop="jumpToQuotedMessage(m.quote)"
-                    >
-                      <strong>{{ m.quote.sender }}</strong>
-                      <span>{{ m.quote.text }}</span>
-                    </button>
-                    {{ m.text }}
+                    <div class="bubble" :class="m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other'">
+                      <button
+                        v-if="quoteModelForMessage(m)"
+                        class="quoted-message"
+                        type="button"
+                        @click.stop="jumpToQuotedMessage(quoteModelForMessage(m))"
+                      >
+                        <strong>{{ quoteLeadForMessage(m) }}</strong>
+                        <SafeImage v-if="quoteModelForMessage(m).image" :src="quoteModelForMessage(m).image" alt="引用的图片" class="quote-thumb" />
+                        <span v-if="quoteModelForMessage(m).text">{{ quoteModelForMessage(m).text }}</span>
+                      </button>
+                      <template v-if="m.text">{{ m.text }}</template>
+                      <template v-else-if="messageSourceLabels(m).includes('世界感知')">世界感知卡 · 旧记录内容缺失</template>
+                    </div>
+                    <span v-if="messageSourceLabels(m).length" class="msg-meta msg-meta-inline">
+                      <span v-for="label in messageSourceLabels(m)" :key="label" class="msg-source">{{ label }}</span>
+                    </span>
                   </div>
 
                 <button
@@ -1595,32 +2103,46 @@ onMounted(() => {
                   <span class="wish-order-message-items">{{ wishMessageSummary(m) }}</span>
                   <span class="wish-order-message-foot"><time>{{ formatWishDate(m.wishOrder?.createdAt) }}</time><em>{{ formatWishPrice(m.wishOrder?.total) }}</em></span>
                 </button>
+                <div v-else-if="m.type === 'media'" class="combined-media-message">
+                  <SafeImage
+                    v-for="(item, index) in (m.media || [])"
+                    :key="`${m.id}-media-${index}`"
+                    :src="item.src"
+                    :alt="item.kind === 'sticker' ? '表情包' : '图片'"
+                    class="combined-media-item message-url-image"
+                    @click.stop="openPhotoPreview(item)"
+                  />
+                </div>
                 <div v-else-if="m.type === 'sticker'" class="sticker-message">
                   <SafeImage :src="m.src" alt="表情包" class="message-url-image" />
                 </div>
 
-                <!-- 转账 / 红包：套用发起方气泡角饰 -->
-                <div
-                  v-else-if="m.type === 'transfer' || m.type === 'redpacket'"
-                  class="decorated-card"
-                  :class="[m.from === 'me' ? 'from-me' : 'from-other', `transfer-decoration-${settings.transferCardSkin}`]"
-                >
-                  <div
-                    class="echoes-transfer-card transfer-card"
-                    :class="[`transfer-skin-${settings.transferCardSkin}`, { 'redpacket-card': m.type === 'redpacket' }]"
+                <!-- 转账：和普通字卡一样左右对齐，转账卡与通话信息共用皮肤 -->
+                <div v-else-if="m.type === 'transfer' || m.type === 'redpacket'" class="message-bubble-wrap transfer-message-wrap">
+                  <button
+                    type="button"
+                    class="transfer-bubble"
+                    :class="[
+                      `transfer-skin-${settings.transferCardSkin}`,
+                      {
+                        opened: transferStatusOf(m) === 'received',
+                        expired: transferStatusOf(m) === 'returned' || transferStatusOf(m) === 'expired',
+                      },
+                    ]"
+                    @click.stop="openTransferDetail(m)"
                   >
-                    <div class="transfer-top">
-                      {{ m.type === 'redpacket' ? '红包' : '转账' }}
-                    </div>
-                    <div v-if="m.type === 'transfer' && m.transferRecipientName" class="transfer-recipient">
-                      {{ m.from === 'me' ? '转给 ' + m.transferRecipientName : '转给你' }}
-                    </div>
-                    <div class="transfer-amount">¥ {{ m.amount }}</div>
-                    <div class="transfer-note">{{ m.text }}</div>
-                  </div>
+                    <span class="transfer-bubble-head">
+                      <span class="transfer-bubble-label"><LineGlyph type="transfer" /> 转账</span>
+                      <span class="transfer-bubble-status">{{ transferStatusLabel(m) }}</span>
+                    </span>
+                    <span class="transfer-bubble-amount">¥{{ transferAmountText(m) }}</span>
+                    <span class="transfer-bubble-divider" aria-hidden="true"></span>
+                    <span class="transfer-bubble-note">{{ transferNoteText(m) }}</span>
+                    <span class="transfer-bubble-side">{{ transferSideLabel(m) }} 发出</span>
+                  </button>
                 </div>
 
-                <!-- 图片：套用发起方气泡角饰 -->
+                                <!-- 图片：套用发起方气泡角饰 -->
                 <div
                   v-else-if="m.type === 'photo'"
                   class="decorated-card"
@@ -1651,24 +2173,50 @@ onMounted(() => {
                   <div class="mini-sub">12 KB</div>
                 </div>
 
-                <div v-else-if="m.type === 'gift'" class="msg-gift">
-                  <div class="msg-gift-card">
-                    <div class="msg-gift-emoji" :style="{ background: GIFT_CAT_COLOR[m.giftCat] || GIFT_CAT_COLOR.default }">
-                      <SafeImage v-if="m.giftImg" class="msg-gift-img message-url-image" :src="m.giftImg" alt="礼物图片" />
-                      <template v-else>{{ m.giftEmoji || '🎁' }}</template>
-                    </div>
-                    <div class="msg-gift-name">{{ m.giftName || m.text || '礼物' }}</div>
-                    <div class="msg-gift-divider"></div>
-                    <div class="msg-gift-wish">“{{ m.giftWish || m.note || '一点心意' }}”</div>
-                    <div class="msg-gift-foot"><span class="mg-side">{{ m.from === 'me' ? (m.giftRecipientName ? `我 送给 ${m.giftRecipientName}` : '我 送出') : (m.giftSelf ? 'TA 自己买的' : 'TA 送来') }}</span><span class="msg-gift-price">¥{{ Number(m.giftPrice || 0).toFixed(2) }}</span></div>
+                <template v-else-if="m.type === 'gift'">
+                  <div v-if="settings.giftCardVersion === 'new'" class="message-bubble-wrap gift-list-wrap">
+                    <button type="button" class="gift-row" aria-haspopup="dialog" @click.stop="openGiftDetail(m)">
+                      <span class="gift-thumb" :style="{ background: GIFT_CAT_COLOR[m.giftCat] || GIFT_CAT_COLOR.default }">
+                        <SafeImage v-if="m.giftImg" :src="m.giftImg" alt="礼物图片" />
+                        <template v-else>{{ m.giftEmoji || '🎁' }}</template>
+                      </span>
+                      <span class="gift-main">
+                        <span class="gift-title">{{ giftCardTitle(m) }}</span>
+                        <span class="gift-sub">{{ m.giftName || m.text || '礼物' }}</span>
+                      </span>
+                      <span class="gift-foot">
+                        <span class="gift-note" :class="{ 'is-empty': !giftNoteOf(m) }">{{ giftNoteOf(m) || '没有留言' }}</span>
+                        <span class="gift-status" :data-status="giftStatusOf(m)">{{ giftStatusLabel(m) }}</span>
+                      </span>
+                    </button>
                   </div>
-                </div>
+                  <div v-else class="message-bubble-wrap gift-old-wrap">
+                    <div class="msg-gift">
+                      <div class="msg-gift-card">
+                      <div class="msg-gift-emoji" :style="{ background: GIFT_CAT_COLOR[m.giftCat] || GIFT_CAT_COLOR.default }">
+                        <SafeImage v-if="m.giftImg" class="msg-gift-img message-url-image" :src="m.giftImg" alt="礼物图片" />
+                        <template v-else>{{ m.giftEmoji || '🎁' }}</template>
+                      </div>
+                      <div class="msg-gift-name">{{ m.giftName || m.text || '礼物' }}</div>
+                      <div class="msg-gift-divider"></div>
+                      <div class="msg-gift-wish">“{{ m.giftWish || m.note || '一点心意' }}”</div>
+                      <div class="msg-gift-foot">
+                        <span class="mg-side-group">
+                          <span class="mg-side">{{ m.from === 'me' ? (m.giftRecipientName ? `我 送给 ${m.giftRecipientName}` : '我 送出') : (m.giftSelf ? 'TA 自己买的' : 'TA 送来') }}</span>
+                          <time class="mg-time">{{ avatarTimeLabel(m) }}</time>
+                        </span>
+                          <span class="msg-gift-price">¥{{ Number(m.giftPrice || 0).toFixed(2) }}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </template>
 
                   <span v-if="multiSelectMode" class="msg-select-mark" :class="{ active: selectedMessageIds.includes(m.id) }">
                     {{ selectedMessageIds.includes(m.id) ? '✓' : '○' }}
                   </span>
                   <span
-                    v-if="messageSourceLabels(m).length"
+                    v-if="messageSourceLabels(m).length && m.type && m.type !== 'text' && !['songPush', 'listenInvite'].includes(m.type)"
                     class="msg-meta for-other"
                   >
                     <span v-for="label in messageSourceLabels(m)" :key="label" class="msg-source">{{ label }}</span>
@@ -1681,8 +2229,9 @@ onMounted(() => {
 
           <div v-if="quoteTarget" class="quote-compose">
             <div>
-              <strong>{{ quoteTarget.sender }}</strong>
-              <span>{{ quoteTarget.text }}</span>
+              <strong>{{ quoteLeadForBy(quoteTarget.quoteBy) }}</strong>
+              <SafeImage v-if="quoteTarget.image" :src="quoteTarget.image" alt="引用的图片" class="quote-compose-thumb" />
+              <span>{{ quoteTarget.quote }}</span>
             </div>
             <button type="button" aria-label="取消引用" @click="quoteTarget = null">×</button>
           </div>
@@ -1785,14 +2334,13 @@ onMounted(() => {
             <section v-if="activeTool" class="chat-tool-workbench">
               <header class="chat-tool-head"><div><strong>{{ activeTool.label }}</strong><span>{{ activeTool.hint }}</span></div><button type="button" aria-label="关闭工具" @click="closeChatTool">×</button></header>
 
-              <div v-if="activeChatTool === 'decision'" class="chat-tool-body">
-                <label><span>要决定的问题</span><textarea v-model="decisionQuestion" rows="2" placeholder="例如：今晚吃什么？"></textarea></label>
-                <label><span>可选项（每行一个，可不填）</span><textarea v-model="decisionOptions" rows="3" placeholder="火锅&#10;烧烤&#10;寿司"></textarea></label>
-                <div class="chat-tool-grid"><label><span>最多选几个</span><input v-model.number="decisionCount" type="number" min="1" max="10" /></label><label><span>思考秒数</span><input v-model.number="decisionDelay" type="number" min="1" max="10" /></label></div>
-                <button class="tool-primary" type="button" :disabled="decisionThinking || !decisionQuestion.trim()" @click="startDecision">{{ decisionThinking ? 'TA 正在思考…' : '帮我决定' }}</button>
-                <div v-if="decisionResult" class="decision-result"><span>TA 的选择</span><strong>{{ decisionResult }}</strong><button type="button" @click="sendDecisionToChat">再发送到聊天</button></div>
-                <details v-if="toolHistory.length" class="tool-history"><summary>历史记录</summary><p v-for="item in toolHistory.slice(0, 5)" :key="item.id"><b>{{ item.question }}</b><span>{{ item.result }}</span></p></details>
-              </div>
+              <DecisionToolPanel
+                v-if="activeChatTool === 'decision'"
+                :conversation-id="active?.id || ''"
+                :is-group="activeIsGroup"
+                :members="groupMembersForTools"
+                @close="closeChatTool"
+              />
 
               <div v-else-if="activeChatTool === 'search'" class="chat-tool-body">
                 <div class="chat-tool-grid search-grid"><label><span>关键词</span><input v-model="searchKeyword" type="search" placeholder="搜索聊天内容" /></label><label><span>开始日期</span><input v-model="searchFrom" type="date" /></label><label><span>结束日期</span><input v-model="searchTo" type="date" /></label></div>
@@ -1800,6 +2348,36 @@ onMounted(() => {
               </div>
             </section>
           </transition>
+          <teleport to="body">
+            <AskToolPanel
+              v-if="activeChatTool === 'ask'"
+              :conversation-id="active?.id || ''"
+              :is-group="activeIsGroup"
+              :partner-name="nameOf(active)"
+              @close="closeChatTool"
+              @notice="flashChatNotice"
+            />
+          </teleport>
+          <teleport to="body">
+            <div v-if="callChooserOpen" class="sms-modal-layer clean-modal-layer" @click.self="callChooserOpen = false">
+              <div class="call-kind-card">
+                <header><strong>给 {{ nameOf(active) }} 打电话</strong><button type="button" aria-label="关闭" @click="callChooserOpen = false">×</button></header>
+                <p>选择一种通话方式</p>
+                <div class="call-kind-actions">
+                  <button type="button" @click="chooseCallKind('voice')"><span>☎</span><b>语音通话</b></button>
+                  <button type="button" @click="chooseCallKind('video')"><span>▣</span><b>视频通话</b></button>
+                </div>
+              </div>
+            </div>
+          </teleport>
+
+          <ContactSettingsDialog
+            :open="contactSettingsOpen"
+            :contact="activeIsGroup ? null : active"
+            @close="contactSettingsOpen = false"
+            @deleted="handleContactSettingsDeleted"
+          />
+
           <StickerPickerDialog
             :open="stickerOpen"
             @close="stickerOpen = false"
@@ -1832,13 +2410,7 @@ onMounted(() => {
                       <option v-for="member in groupMembersForTools" :key="member.id" :value="member.id">{{ nameOf(member) }}</option>
                     </select>
                   </label>
-                <div v-if="activeIsGroup" class="decision-group-members">
-                  <span>选择参与抉择的群成员</span>
-                  <label v-for="member in groupMembersForTools" :key="member.id">
-                    <input v-model="decisionGroupContactIds" type="checkbox" :value="member.id" />
-                    <b>{{ nameOf(member) }}</b>
-                  </label>
-                </div>
+
 
                   <div class="nudge-section">
                     <span class="nudge-label">选择文案</span>
@@ -1906,118 +2478,26 @@ onMounted(() => {
             </transition>
           </teleport>
 
-          <!-- 自定义发送填写层 -->
-          <teleport to="body">
-            <transition name="fade">
-              <div v-if="sheet" class="sheet-backdrop" @click.self="sheet = null">
-              <div class="echoes-character-card sheet-card">
-                <div class="sheet-title">
-                  {{ sheet === 'transfer' ? '转账' : sheet === 'location' ? '发送位置' : '送礼物' }}
-                </div>
-
-                <template v-if="sheet === 'transfer'">
-                  <label v-if="activeIsGroup" class="sheet-field">
-                    <span>转账给</span>
-                    <select v-model="groupTransferRecipientId" class="echoes-chat-input sheet-note">
-                      <option v-for="member in groupMembersForTools" :key="member.id" :value="member.id">{{ nameOf(member) }}</option>
-                    </select>
-                  </label>
-                  <div class="amount-row">
-                    <span>¥</span>
-                    <input
-                      v-model="amount"
-                      inputmode="decimal"
-                      placeholder="0.00"
-                      aria-label="金额"
-                    />
-                  </div>
-                  <div class="quick-amounts">
-                    <button
-                      v-for="v in quickAmounts"
-                      :key="v"
-                      type="button"
-                      @click="amount = String(v)"
-                    >
-                      ¥{{ v }}
-                    </button>
-                  </div>
-                </template>
-
-                <template v-else-if="sheet === 'location'">
-                  <label class="sheet-field">
-                    <span>地点名称</span>
-                    <input
-                      v-model="placeName"
-                      class="echoes-chat-input sheet-note"
-                      type="text"
-                      maxlength="40"
-                      placeholder="例如：海边旧灯塔"
-                    />
-                  </label>
-                </template>
-
-                <template v-else>
-                  <label v-if="activeIsGroup" class="sheet-field">
-                    <span>赠送给</span>
-                    <select v-model="groupGiftRecipientId" class="echoes-chat-input sheet-note">
-                      <option v-for="member in groupMembersForTools" :key="member.id" :value="member.id">{{ nameOf(member) }}</option>
-                    </select>
-                  </label>
-                  <label class="sheet-field">
-                    <span>礼物名称</span>
-                    <input
-                      v-model="giftName"
-                      class="echoes-chat-input sheet-note"
-                      type="text"
-                      maxlength="40"
-                      list="gift-name-options"
-                      placeholder="选择或输入礼物名称"
-                      @change="giftPrice = String(giftNameOptions.find((item) => item.text === giftName)?.price || giftPrice)"
-                    />
-                    <datalist id="gift-name-options">
-                      <option v-for="item in giftNameOptions" :key="item.source + item.text" :value="item.text">{{ item.emoji }} {{ item.source }}</option>
-                    </datalist>
-                  </label>
-                  <label class="sheet-field">
-                    <span>礼物价格</span>
-                    <input
-                      v-model="giftPrice"
-                      class="echoes-chat-input sheet-note"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      inputmode="decimal"
-                      placeholder="0.00"
-                    />
-                  </label>
-                </template>
-
-                <label v-if="sheet !== 'location'" class="sheet-field">
-                  <span>留言</span>
-                  <input
-                    v-model="note"
-                    class="echoes-chat-input sheet-note"
-                    type="text"
-                    maxlength="60"
-                    placeholder="写一句想说的话（可选）"
-                  />
-                </label>
-
-                <div class="sheet-actions">
-                  <button class="sheet-cancel" type="button" @click="sheet = null">
-                    取消
-                  </button>
-                  <button class="sheet-ok" type="button" @click="confirmSheet">
-                    发送
-                  </button>
-                </div>
-              </div>
-            </div>
-            </transition>
-          </teleport>
+          <TransferPanel
+            :open="sheet === 'transfer'"
+            :contact-id="activeIsGroup ? '' : active?.id || ''"
+            :contact-name="nameOf(active)"
+            :is-group="activeIsGroup"
+            :recipients="popupRecipients"
+            @close="sheet = null"
+            @send="sendTransfer"
+          />
+          <GiftMarketPanel
+            :open="sheet === 'gift'"
+            :contact-name="nameOf(active)"
+            :is-group="activeIsGroup"
+            :recipients="popupRecipients"
+            @close="sheet = null"
+            @send="sendGiftFromPanel"
+          />
         </template>
 
-        <div v-else class="chat-empty">
+                <div v-else class="chat-empty">
           <div class="seal">🦭</div>
           <div>从左边选一个会话开始</div>
         </div>
@@ -2173,7 +2653,93 @@ onMounted(() => {
       </div>
     </teleport>
 
+  <teleport to="body">
+    <div id="cjPopMask" class="cj-pop-mask" hidden @click="cjPopClose"></div>
+    <div id="cjPop" class="cj-pop" role="dialog" aria-label="世界感知速览" hidden>
+      <div class="cj-pop-head">
+        <span class="cj-pop-t">世界感知</span>
+        <span class="cj-pop-who" id="cjPopWho"></span>
+        <button type="button" class="cj-pop-x" id="cjPopClose" aria-label="关闭" @click="cjPopClose">×</button>
+      </div>
+      <div class="cj-pop-body" id="cjPopBody"></div>
+      <button type="button" class="cj-pop-more" id="cjPopMore" @click="cjPopClose(); go('worldSense')">打开完整世界感知</button>
+    </div>
+  </teleport>
 
+  <teleport to="body">
+    <transition name="gift-sheet">
+      <div v-if="giftDetailMessage" class="gift-sheet-layer" @click.self="closeGiftDetail">
+        <section class="gift-sheet" role="dialog" aria-modal="true" aria-labelledby="giftSheetTitle">
+          <div class="sheet-grab" aria-hidden="true"></div>
+          <header class="sheet-head">
+            <h2 id="giftSheetTitle">商品详情</h2>
+            <button type="button" class="sheet-close" aria-label="关闭" @click="closeGiftDetail">×</button>
+          </header>
+          <div class="detail-card">
+            <span class="detail-thumb" :style="{ background: GIFT_CAT_COLOR[giftDetailMessage.giftCat] || GIFT_CAT_COLOR.default }">
+              <SafeImage v-if="giftDetailMessage.giftImg" :src="giftDetailMessage.giftImg" alt="礼物图片" />
+              <template v-else>{{ giftDetailMessage.giftEmoji || '🎁' }}</template>
+            </span>
+            <div class="detail-main">
+              <p class="detail-name">{{ giftDetailMessage.giftName || giftDetailMessage.text || '礼物' }}</p>
+              <p class="detail-price">¥{{ Number(giftDetailMessage.giftPrice || 0).toFixed(2) }}</p>
+              <p class="detail-label">商品介绍：</p>
+              <p class="detail-desc">{{ giftDetailMessage.giftDesc || giftDetailMessage.giftWish || '一份送给你的心意' }}</p>
+            </div>
+          </div>
+          <div class="detail-info">
+            <div class="row"><span>赠送人：</span><b>{{ giftSenderLabel(giftDetailMessage) }}</b></div>
+            <div class="row"><span>状态：</span><b>{{ giftStatusLabel(giftDetailMessage) }}</b></div>
+          </div>
+          <p class="detail-note-label">备注</p>
+          <div class="detail-note" :class="{ 'is-empty': !giftNoteOf(giftDetailMessage) }">{{ giftNoteOf(giftDetailMessage) || '对方没有留下备注' }}</div>
+          <div class="sheet-actions" :class="{ 'is-single': !canRespondToGift(giftDetailMessage) }">
+            <template v-if="canRespondToGift(giftDetailMessage)">
+              <button type="button" class="btn" @click="respondGift('rejected')">拒收礼物</button>
+              <button type="button" class="btn primary" @click="respondGift('accepted')">接收礼物</button>
+            </template>
+            <button v-else type="button" class="btn primary" @click="closeGiftDetail">完成</button>
+          </div>
+        </section>
+      </div>
+    </transition>
+  </teleport>
+
+  <teleport to="body">
+    <transition name="gift-sheet">
+      <div v-if="transferDetailMessage" class="gift-sheet-layer" @click.self="closeTransferDetail">
+        <section class="gift-sheet transfer-sheet" role="dialog" aria-modal="true" aria-labelledby="transferSheetTitle">
+          <div class="sheet-grab" aria-hidden="true"></div>
+          <header class="sheet-head">
+            <h2 id="transferSheetTitle">转账详情</h2>
+            <button type="button" class="sheet-close" aria-label="关闭" @click="closeTransferDetail">×</button>
+          </header>
+          <div class="detail-card transfer-detail-card">
+            <span class="detail-thumb transfer-detail-icon">
+              <LineGlyph type="transfer" />
+            </span>
+            <div class="detail-main">
+              <p class="detail-name">转账</p>
+              <p class="detail-price transfer-detail-amount">¥{{ transferAmountText(transferDetailMessage) }}</p>
+              <p class="detail-label">转账留言：</p>
+              <p class="detail-desc">{{ transferNoteText(transferDetailMessage) }}</p>
+            </div>
+          </div>
+          <div class="detail-info">
+            <div class="row"><span>转账人：</span><b>{{ transferSideLabel(transferDetailMessage) }}</b></div>
+            <div class="row"><span>状态：</span><b>{{ transferStatusLabel(transferDetailMessage) }}</b></div>
+          </div>
+          <div class="sheet-actions" :class="{ 'is-single': !canRespondToTransfer(transferDetailMessage) }">
+            <template v-if="canRespondToTransfer(transferDetailMessage)">
+              <button type="button" class="btn" @click="respondTransfer('returned')">退回转账</button>
+              <button type="button" class="btn primary" @click="respondTransfer('received')">接受转账</button>
+            </template>
+            <button v-else type="button" class="btn primary" @click="closeTransferDetail">完成</button>
+          </div>
+        </section>
+      </div>
+    </transition>
+  </teleport>
   </section>
 </template>
 
@@ -2217,11 +2783,16 @@ onMounted(() => {
 
 .chat-head {
   flex: none;
-  display: flex;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 34px 34px;
   align-items: center;
-  gap: 10px;
-  padding: 12px 18px 27px;
+  gap: 4px;
+  padding: 12px 14px 18px;
   border-radius: 18px 18px 0 0;
+}
+.chat-head::after {
+  content: none !important;
+  display: none !important;
 }
 
 .chat-contact-avatar {
@@ -2242,8 +2813,11 @@ onMounted(() => {
 .chat-head-main {
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 2px;
   min-width: 0;
+  text-align: center;
 }
 
 .chat-head-main h2 {
@@ -2258,6 +2832,55 @@ onMounted(() => {
   font-size: 11px;
   font-weight: 600;
   color: var(--theme-accent);
+}
+.chat-head-main .typing-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  max-width: 100%;
+  color: var(--theme-accent);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 1;
+  overflow: hidden;
+}
+.chat-head-main .typing-indicator i {
+  flex: none;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: chat-typing-pulse 1s infinite ease-in-out;
+}
+.chat-head-main .typing-indicator i:nth-child(2) { animation-delay: .15s; }
+.chat-head-main .typing-indicator i:nth-child(3) { animation-delay: .3s; }
+.chat-head-main .typing-indicator em {
+  min-width: 0;
+  margin-left: 3px;
+  overflow: hidden;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-head-main .cj-chip {
+  max-width: 100%;
+  min-height: 17px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--theme-muted);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+@keyframes chat-typing-pulse {
+  0%, 70%, 100% { opacity: .35; transform: scale(.8); }
+  35% { opacity: 1; transform: scale(1); }
 }
 
 .chat-back {
@@ -2934,6 +3557,31 @@ onMounted(() => {
   height: 128px;
   min-height: 0;
 }
+.combined-media-message {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 128px));
+  gap: 6px;
+  align-items: center;
+}
+.combined-media-message .combined-media-item {
+  width: 128px;
+  height: 128px;
+  object-fit: contain;
+  display: block;
+  border-radius: 8px;
+  background: rgba(255,255,255,.4);
+  cursor: zoom-in;
+}
+.combined-media-message .safe-image-fallback {
+  width: 128px;
+  height: 128px;
+  min-height: 0;
+}
+@media (max-width: 420px) {
+  .combined-media-message { grid-template-columns: repeat(2, minmax(0, 108px)); }
+  .combined-media-message .combined-media-item,
+  .combined-media-message .safe-image-fallback { width: 108px; height: 108px; }
+}
 .msg-gift-img.safe-image-fallback {
   width: 84px;
   height: 84px;
@@ -3180,6 +3828,73 @@ onMounted(() => {
 .message-content {
   display: contents;
 }
+.recall-message-stack {
+  max-width: min(72%, 520px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--chat-message-gap, 15px);
+}
+.msg.me .recall-message-stack {
+  align-items: flex-end;
+}
+.recall-bubble {
+  max-width: 100%;
+  padding: 7px 12px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.recall-bubble.expanded {
+  white-space: normal;
+}
+.recall-bubble.clickable {
+  cursor: pointer;
+}
+.recall-label {
+  opacity: 0.55;
+}
+.recall-peek-inline {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid currentColor;
+  color: inherit;
+  opacity: 1;
+  white-space: pre-wrap;
+}
+.recall-peek-text,
+.recall-peek-line {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.recall-peek-image {
+  display: block;
+  max-width: min(180px, 100%);
+  max-height: 180px;
+  margin-top: 5px;
+  border-radius: 8px;
+  object-fit: contain;
+}
+.card-recall-stack { gap: var(--chat-message-gap, 15px); }
+.card-recall-toggle {
+  display: block;
+  margin: 6px 0 0;
+  padding: 1px 7px;
+  border: 1px solid currentColor;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.card-recall-detail {
+  max-width: 100%;
+  padding: 8px 12px;
+  line-height: 1.65;
+  cursor: pointer;
+}
+.card-recall-row { display: block; overflow-wrap: anywhere; }
 .msg { cursor: default; }
 .msg.selected { background: rgba(var(--theme-border-rgb), 0.18); border-radius: 14px; }
 .msg.selecting .bubble,
@@ -3231,6 +3946,8 @@ onMounted(() => {
 }
 .quoted-message strong { color: var(--theme-primary); font-size: 10px; }
 .quoted-message span { color: var(--theme-text); font-size: 10.5px; line-height: 1.45; }
+.quoted-message .quote-thumb { display: block; width: auto; max-width: 90px; max-height: 44px; border-radius: 5px; object-fit: contain; }
+.quote-compose-thumb { display: block; width: auto; max-width: 90px; max-height: 44px; margin-top: 4px; border-radius: 5px; object-fit: contain; }
 
 .quote-jump-target {
   border-radius: 16px;
@@ -3873,20 +4590,19 @@ onMounted(() => {
   transform: rotate(4deg);
   filter: drop-shadow(0 3px 5px rgba(var(--theme-accent-rgb), 0.1));
 }
-/* 聊天礼物卡：分类色图标 + 黑白信息卡 */
-.msg.gift-message{justify-content:center!important;width:100%!important;margin-top:34px!important;margin-bottom:22px!important}
-.msg.gift-message>.avatar,.msg.gift-message>.msg-sender{display:none!important}
-.msg-gift{width:100%;display:flex;justify-content:center}
-.msg-gift-card{width:min(260px,80vw);padding:22px 18px 14px;box-sizing:border-box;border:1px solid rgba(0,0,0,.07);border-radius:20px;background:#fff;box-shadow:0 6px 20px rgba(0,0,0,.06);text-align:center}
+/* 聊天礼物卡：和转账卡一样跟随消息左右对齐，头像正常显示 */
+.gift-old-wrap{width:min(100%,260px);max-width:min(72%,260px)}
+.msg-gift{width:100%;display:block}
+.msg-gift-card{width:100%;padding:22px 18px 14px;box-sizing:border-box;border:1px solid rgba(0,0,0,.07);border-radius:20px;background:#fff;box-shadow:0 6px 20px rgba(0,0,0,.06);text-align:center}
 .msg-gift-emoji{width:84px;height:84px;margin:0 auto;border-radius:50%;display:grid;place-items:center;overflow:hidden;font-size:42px;line-height:1}
 .msg-gift-img{width:100%;height:100%;object-fit:cover;border-radius:50%}
 .msg-gift-name{margin-top:14px;color:#111;font-size:16px;font-weight:600;letter-spacing:2px}
 .msg-gift-divider{width:46px;height:1px;margin:12px auto 0;background:#e5e5e5}
 .msg-gift-wish{margin-top:12px;color:#8a8a8a;font-size:13px;line-height:1.75;word-break:break-word}
-.msg-gift-foot{display:flex;align-items:center;justify-content:space-between;margin-top:14px}.mg-side{color:#b5b5b5;font-size:11px;letter-spacing:.5px}.msg-gift-price{color:#c8c8c8;font-size:11px;letter-spacing:.3px}
+.msg-gift-foot{display:flex;align-items:flex-end;justify-content:space-between;margin-top:14px}.mg-side-group{display:flex;flex-direction:column;align-items:flex-start;gap:3px}.mg-side{color:#b5b5b5;font-size:11px;letter-spacing:.5px}.mg-time{color:#b5b5b5;font-size:10px;line-height:1;font-variant-numeric:tabular-nums}.msg-gift-price{color:#c8c8c8;font-size:11px;letter-spacing:.3px}
 /* 聊天工具与互动卡 */
-.chat-tool-workbench{flex:none;margin:0 12px 10px;padding:11px;border:1px solid var(--theme-border-soft);border-radius:14px;background:var(--theme-surface);box-shadow:0 8px 22px rgba(var(--theme-overlay-rgb),.08)}
-.chat-tool-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:9px}.chat-tool-head>div{display:flex;flex-direction:column;gap:2px}.chat-tool-head strong{color:var(--theme-primary);font-size:12px}.chat-tool-head span{color:var(--theme-muted);font-size:8.5px}.chat-tool-head button{width:24px;height:24px;border:0;border-radius:50%;background:var(--theme-soft);color:var(--theme-muted);font-size:15px;cursor:pointer}
+.chat-tool-workbench{flex:none;display:flex;flex-direction:column;max-height:min(64vh,560px);margin:0 12px 10px;padding:11px;border:1px solid var(--theme-border-soft);border-radius:14px;background:var(--theme-surface);box-shadow:0 8px 22px rgba(var(--theme-overlay-rgb),.08);overflow:hidden}
+.chat-tool-head{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:9px}.chat-tool-head>div{display:flex;flex-direction:column;gap:2px}.chat-tool-head strong{color:var(--theme-primary);font-size:12px}.chat-tool-head span{color:var(--theme-muted);font-size:8.5px}.chat-tool-head button{width:24px;height:24px;border:0;border-radius:50%;background:var(--theme-soft);color:var(--theme-muted);font-size:15px;cursor:pointer}
 .chat-tool-body{display:flex;flex-direction:column;gap:8px}.chat-tool-body label{display:flex;flex-direction:column;gap:4px;color:var(--theme-text);font-size:9px}.chat-tool-body textarea,.chat-tool-body input{width:100%;padding:8px;border:1px solid var(--theme-border-soft);border-radius:9px;background:var(--theme-soft);color:var(--theme-text);font:inherit;font-size:10px;resize:vertical}.chat-tool-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}.search-grid{grid-template-columns:1fr 1fr}.search-grid label:first-child{grid-column:1/-1}.tool-primary{padding:8px 10px;border:0;border-radius:9px;background:var(--theme-primary);color:var(--theme-inverse);font-size:10px;font-weight:800;cursor:pointer}.tool-primary:disabled{opacity:.45}.decision-result{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:8px;border-radius:9px;background:var(--theme-soft);color:var(--theme-text);font-size:9px}.decision-result strong{color:var(--theme-primary);font-size:12px}.decision-result button{margin-left:auto;padding:4px 7px;border:1px solid var(--theme-border-soft);border-radius:7px;background:var(--theme-surface);color:var(--theme-primary);font-size:8px;cursor:pointer}.tool-history summary{color:var(--theme-muted);font-size:8.5px;cursor:pointer}.tool-history p{display:flex;justify-content:space-between;gap:8px;margin:5px 0;color:var(--theme-muted);font-size:8px}.tool-history p b{color:var(--theme-text);font-weight:600}.search-result-list{max-height:190px;overflow:auto;display:flex;flex-direction:column;gap:5px}.search-result-list button{display:grid;grid-template-columns:45px 1fr auto;align-items:center;gap:6px;padding:6px 7px;border:1px solid var(--theme-border-soft);border-radius:8px;background:var(--theme-soft);text-align:left;cursor:pointer}.search-result-list button span{color:var(--theme-primary);font-size:8px}.search-result-list button strong{overflow:hidden;color:var(--theme-text);font-size:9px;text-overflow:ellipsis;white-space:nowrap}.search-result-list button small{color:var(--theme-muted);font-size:7px}.tool-empty{min-height:60px;display:grid;place-items:center;color:var(--theme-muted);font-size:9px}
 /* 聊天工具 */
 @media(max-width:560px){.chat-tool-workbench{margin:0 7px 8px;padding:9px}.chat-tool-grid{grid-template-columns:1fr}.search-grid{grid-template-columns:1fr}.search-grid label:first-child{grid-column:auto}.search-result-list button{grid-template-columns:38px 1fr}.search-result-list button small{display:none}}
@@ -3902,8 +4618,8 @@ onMounted(() => {
 .group-call-banner-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.group-call-banner-copy strong{font-size:11px}.group-call-banner-copy small{overflow:hidden;color:var(--theme-muted);font-size:9px;text-overflow:ellipsis;white-space:nowrap}.group-call-banner>b{flex:none;color:var(--theme-primary);font-size:9px}
 .group-call-live{width:8px;height:8px;flex:none;border-radius:50%;background:var(--theme-positive,#43b581);box-shadow:0 0 0 3px color-mix(in srgb,var(--theme-positive,#43b581) 18%,transparent);animation:group-call-pulse 1.5s ease-in-out infinite}
 @keyframes group-call-pulse{50%{opacity:.45;transform:scale(.8)}}
-.group-call-hint{margin:-2px 0 9px;color:var(--theme-muted);font-size:9px;line-height:1.5}.group-call-member-select{max-height:min(42vh,300px);overflow:auto}
-.group-call-manager{width:min(360px,calc(100vw - 30px));max-height:min(76vh,560px);overflow:auto}.group-call-manager-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:11px}.group-call-manager-head h3{margin:0}.group-call-manager-head p{margin:3px 0 0;color:var(--theme-muted);font-size:9px}.group-call-manager-head>strong{padding:4px 7px;border-radius:999px;background:var(--theme-soft);color:var(--theme-primary);font-size:9px}
+.group-call-hint{margin:-2px 0 9px;color:var(--theme-muted);font-size:9px;line-height:1.5}.group-call-member-select{max-height:min(42dvh,300px);overflow:auto}
+.group-call-manager{width:min(360px,calc(100vw - 30px));max-height:min(76dvh,560px);overflow:auto}.group-call-manager-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:11px}.group-call-manager-head h3{margin:0}.group-call-manager-head p{margin:3px 0 0;color:var(--theme-muted);font-size:9px}.group-call-manager-head>strong{padding:4px 7px;border-radius:999px;background:var(--theme-soft);color:var(--theme-primary);font-size:9px}
 .group-call-member-list{display:flex;flex-direction:column;gap:6px;margin:8px 0 13px}.group-call-member-row{display:flex;align-items:center;gap:8px;padding:6px;border-radius:10px;background:var(--theme-soft);font-size:10px}.group-call-member-row>span:nth-child(2){flex:1;min-width:0}.group-call-member-row>b{color:var(--theme-muted);font-size:8.5px}.group-call-member-row>b.online{color:var(--theme-positive,#43b581)}.group-call-member-avatar{width:30px;height:30px;flex:none;border-radius:50%;overflow:hidden;display:grid;place-items:center;color:#fff;font-size:10px}.group-call-member-avatar img{width:100%;height:100%;object-fit:cover}
 .group-call-manager-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px}.group-call-manager-actions button{min-height:38px;border:0;border-radius:10px;font:inherit;font-size:10px;font-weight:800;cursor:pointer}.group-call-manager-actions .join{background:var(--theme-primary);color:var(--theme-inverse)}.group-call-manager-actions .leave{background:var(--theme-soft);color:var(--theme-text)}.group-call-manager-actions .end{grid-column:1/-1;background:var(--theme-danger-surface,var(--theme-soft));color:var(--theme-accent-warm)}
 @media(max-width:560px){.group-call-banner{width:calc(100% - 18px);margin:0 9px 7px}.group-call-manager{width:calc(100vw - 24px)}}
@@ -3916,7 +4632,14 @@ onMounted(() => {
 .chat-scroll:not(.group-chat-scroll) .chat-message-item .msg,.chat-scroll:not(.group-chat-scroll) .chat-message-item .msg.media-message,.chat-scroll:not(.group-chat-scroll) .chat-message-item .msg.transfer-message,.chat-scroll:not(.group-chat-scroll) .chat-message-item .msg.gift-message,.chat-scroll:not(.group-chat-scroll) .chat-message-item .msg.has-msg-meta,.chat-scroll.group-chat-scroll .chat-message-item .msg,.chat-scroll.group-chat-scroll .chat-message-item .msg.media-message,.chat-scroll.group-chat-scroll .chat-message-item .msg.transfer-message,.chat-scroll.group-chat-scroll .chat-message-item .msg.gift-message,.chat-scroll.group-chat-scroll .chat-message-item .msg.has-msg-meta{margin:0!important;}
 .chat-message-item .msg + .msg{margin-top:0!important;}
 .chat-message-item .echoes-bubble-user,.chat-message-item .echoes-bubble-other{transform:none!important;}
-.chat-message-item .msg-meta{position:static!important;left:auto!important;right:auto!important;bottom:auto!important;order:99;flex:0 0 calc(100% - 52px)!important;width:calc(100% - 52px)!important;margin:var(--chat-message-gap) 8px 0 52px!important;padding:0;}
+.chat-message-item .msg-meta{position:static!important;left:auto!important;right:auto!important;bottom:auto!important;order:99;flex:0 0 calc(100% - 52px)!important;width:calc(100% - 52px)!important;margin:6px 8px 0 52px!important;padding:0;}
+.message-bubble-wrap{max-width:min(72%,520px);display:flex;flex-direction:column;align-items:flex-start;}
+.ask-message-wrap{width:100%;max-width:min(72%,348px)}
+.msg.me .message-bubble-wrap{align-items:flex-end;}
+.message-bubble-wrap>.bubble{max-width:100%;}
+.message-bubble-wrap .msg-meta-inline{position:static!important;left:auto!important;right:auto!important;bottom:auto!important;order:initial!important;flex:none!important;width:auto!important;margin:6px 0 0!important;display:flex;flex-wrap:wrap;gap:4px;}
+.chat-avatar-column{flex:none;display:flex;flex-direction:column;align-items:center;gap:7px;align-self:flex-start;}
+.chat-avatar-time{color:var(--theme-muted);font-size:11px;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums;}
 .chat-message-item .msg .bubble{min-height:42px;box-sizing:border-box;}
 .chat-message-item .msg-sender{top:0;right:auto;left:52px;}
 .chat-message-item .msg.other:has(.msg-sender){padding-top:14px!important;}
@@ -3930,6 +4653,699 @@ onMounted(() => {
 .group-member-hint{margin:7px 0 0;color:var(--theme-muted);font-size:8.5px;line-height:1.55}
 .group-settings-danger{margin-top:12px;padding-top:10px;border-top:1px solid var(--theme-border-soft)}.group-settings-danger button{width:100%;padding:9px;border:0;border-radius:10px;background:var(--theme-danger-surface,var(--theme-soft));color:var(--theme-accent-warm);font:inherit;font-size:9.5px;font-weight:800;cursor:pointer}
 @media(max-width:560px){.group-member-choices{max-height:150px}}
+
+/* Pure header icons: no circular shell */
+.chat-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.chat-head .chat-back { margin-right: auto; }
+.chat-head-main {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: calc(100% - 132px);
+  z-index: 1;
+  pointer-events: none;
+}
+.chat-head-main .cj-chip { pointer-events: auto; }
+.chat-head-main h2 { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head .chat-back,
+.chat-head .chat-head-options,
+.chat-head .clean-header-icon {
+  width: 34px;
+  height: 34px;
+  margin-left: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--theme-primary);
+}
+.chat-head .chat-head-options svg { width: 20px; height: 20px; display: block; }
+.chat-head .chat-back:hover, .chat-head .chat-head-options:hover { background: transparent; color: var(--theme-primary); }
+.clean-modal-layer { background: rgba(var(--theme-overlay-rgb), .36); }
+.call-kind-card { width: min(360px, 100%); padding: 15px; border: 1px solid var(--theme-border-soft); border-radius: 16px; background: var(--theme-surface); color: var(--theme-text); box-shadow: 0 18px 42px rgba(var(--theme-overlay-rgb), .22); }
+.call-kind-card header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.call-kind-card header strong { font-size: 13px; color: var(--theme-text-strong); }
+.call-kind-card header button { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--theme-muted); font-size: 18px; cursor: pointer; }
+.call-kind-card p { margin: 7px 0 13px; color: var(--theme-muted); font-size: 9.5px; }
+.call-kind-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.call-kind-actions button { min-height: 88px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--theme-border-soft); border-radius: 12px; background: var(--theme-soft); color: var(--theme-text); font: inherit; cursor: pointer; }
+.call-kind-actions button span { font-size: 25px; color: var(--theme-primary); line-height: 1; }
+.call-kind-actions button b { font-size: 10px; }
+
+.chat-tool-head button,
+.nudge-head > button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+
+
+/* 一起听邀请与推歌卡片：沿用当前气泡皮肤 */
+.listen-invite-bubble,
+.song-push-bubble {
+  width: min(276px, 100%);
+  box-sizing: border-box;
+  padding: 11px 12px;
+}
+.listen-invite-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.listen-invite-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 15px;
+  opacity: .9;
+}
+.listen-invite-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.listen-invite-copy strong {
+  font-size: 11px;
+  line-height: 1.35;
+}
+.listen-invite-copy small {
+  overflow: hidden;
+  font-size: 8.5px;
+  line-height: 1.35;
+  opacity: .7;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.listen-invite-status {
+  margin: 8px 0 0;
+  font-size: 9px;
+  line-height: 1.45;
+  opacity: .78;
+}
+.listen-invite-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 9px;
+}
+.listen-invite-actions button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 8.5px;
+  font-weight: 700;
+  cursor: pointer;
+  opacity: .72;
+}
+.listen-invite-actions button.primary {
+  opacity: 1;
+  font-weight: 850;
+}
+.song-push-card {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 9px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.song-push-cover {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 9px;
+  background: rgba(127, 127, 127, .14);
+  font-size: 18px;
+}
+.song-push-cover :deep(img) {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+.song-push-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.song-push-copy small {
+  font-size: 8px;
+  opacity: .66;
+}
+.song-push-copy strong {
+  overflow: hidden;
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.song-push-copy em {
+  overflow: hidden;
+  font-style: normal;
+  font-size: 8.5px;
+  opacity: .7;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.song-push-play {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 8px;
+  opacity: .85;
+}
+
+
+/* 功能类消息卡片 */
+.listen-invite-bubble{cursor:pointer}
+.call-function-wrap{max-width:min(78%,320px);display:flex;flex-direction:column}
+.msg.me .call-function-wrap{align-items:flex-end}
+.call-function-card{width:100%;min-height:50px;display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--theme-border-soft);border-radius:13px;background:var(--theme-surface);color:var(--theme-text);text-align:left;font:inherit;cursor:pointer;box-shadow:0 8px 20px -18px rgba(var(--theme-overlay-rgb),.45)}
+.call-function-icon{flex:none;width:32px;height:32px;display:grid;place-items:center;border-radius:10px;background:var(--theme-soft);color:var(--theme-primary);font-size:16px;font-weight:700}
+.call-function-copy{min-width:0;display:flex;flex-direction:column;gap:2px}
+.call-function-copy strong{overflow:hidden;color:var(--theme-text-strong);font-size:10px;line-height:1.35;text-overflow:ellipsis;white-space:nowrap}
+.call-function-copy small{color:var(--theme-muted);font-size:8px;line-height:1.35}
+
+/* ===== 转账卡：与普通字卡一致左右对齐，金额下虚线 + 灰色小字留言 ===== */
+.transfer-message-wrap {
+  width: min(100%, 300px);
+  max-width: min(72%, 300px);
+}
+.transfer-bubble {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 176px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px 11px;
+  overflow: hidden;
+  border: 1px solid var(--theme-border);
+  border-radius: 20px;
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  box-shadow: 0 4px 14px rgba(var(--theme-overlay-rgb), 0.08);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.transfer-bubble.transfer-skin-follow {
+  background: #ffffff;
+  border-color: #dedede;
+  color: #171717;
+}
+.msg.me .transfer-bubble.transfer-skin-follow {
+  background: #171717;
+  border-color: #171717;
+  color: #ffffff;
+}
+.transfer-bubble:not(.transfer-skin-follow) {
+  color: #333333;
+}
+.transfer-bubble-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+.transfer-bubble-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.transfer-bubble-label svg {
+  width: 15px;
+  height: 15px;
+}
+.transfer-bubble-status {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.12);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.transfer-bubble.opened .transfer-bubble-status {
+  background: rgba(74, 144, 226, 0.14);
+  color: var(--theme-primary);
+}
+.transfer-bubble,
+.transfer-bubble.opened,
+.transfer-bubble.expired {
+  opacity: 1 !important;
+  filter: none !important;
+}
+.transfer-bubble-amount {
+  margin-top: 6px;
+  font-size: 23px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.transfer-bubble-divider {
+  display: block;
+  width: 100%;
+  height: 0;
+  margin: 9px 0 7px;
+  border-top: 1px dashed currentColor;
+  opacity: 0.28;
+}
+.transfer-bubble-note {
+  display: block;
+  width: 100%;
+  color: inherit;
+  opacity: 0.58;
+  font-size: 10.5px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+.transfer-bubble-side {
+  display: block;
+  margin-top: 7px;
+  color: inherit;
+  opacity: 0.48;
+  font-size: 9px;
+  line-height: 1.35;
+}
+
+/* ===== 通话信息卡共用转账卡皮肤 ===== */
+.call-function-card {
+  position: relative;
+  overflow: hidden;
+  color: #333333;
+}
+.call-function-card.transfer-skin-follow {
+  color: var(--theme-text);
+}
+.call-function-card:not(.transfer-skin-follow) {
+  color: #333333;
+}
+.call-function-card:not(.transfer-skin-follow) .call-function-icon {
+  background: rgba(255, 255, 255, 0.58);
+  color: #555555;
+}
+.call-function-card:not(.transfer-skin-follow) .call-function-copy strong {
+  color: inherit;
+}
+.call-function-card:not(.transfer-skin-follow) .call-function-copy small {
+  color: inherit;
+  opacity: 0.58;
+}
+
+/* ===== 新版礼物卡：照搬礼物卡代码参考的列表态 ===== */
+.gift-list-wrap {
+  width: min(100%, 340px);
+  max-width: min(82%, 340px);
+}
+.gift-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  gap: 8px 11px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 12px 10px;
+  border: 1px solid rgba(35, 31, 27, 0.055);
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: 0 16px 34px -28px rgba(40, 34, 28, 0.6);
+  color: #231f1b;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  appearance: none;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+.gift-row:hover {
+  transform: translateY(-1px);
+  border-color: rgba(35, 31, 27, 0.1);
+  box-shadow: 0 20px 38px -28px rgba(40, 34, 28, 0.62);
+}
+.gift-row:active { transform: translateY(0) scale(0.995); }
+.gift-row:focus-visible {
+  outline: none;
+  border-color: rgba(35, 31, 27, 0.28);
+  box-shadow: 0 0 0 3px rgba(35, 31, 27, 0.08), 0 16px 34px -28px rgba(40, 34, 28, 0.6);
+}
+.gift-thumb {
+  grid-row: 1;
+  grid-column: 1;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #f6efe2;
+  flex: none;
+  font-size: 23px;
+  line-height: 1;
+}
+.gift-thumb :deep(img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.gift-thumb :deep(.safe-image-fallback) {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font-size: 0;
+}
+.gift-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  grid-row: 1;
+  grid-column: 2;
+  min-width: 0;
+  padding-top: 2px;
+}
+.gift-title {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: #231f1b;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+}
+.gift-sub {
+  margin: 0;
+  overflow: hidden;
+  color: #9c958b;
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gift-foot {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 2px;
+}
+.gift-note {
+  overflow: hidden;
+  min-width: 0;
+  color: #9c958b;
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gift-note.is-empty { opacity: 0.55; }
+.gift-status {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: #f7f5f1;
+  color: #6f6961;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.gift-status[data-status="accepted"] {
+  background: #171512;
+  border-color: #171512;
+  color: #ffffff;
+}
+.gift-status[data-status="rejected"] {
+  background: transparent;
+  border-color: #dfd8ce;
+  color: #9c958b;
+}
+
+/* ===== 新版礼物卡：照搬礼物卡代码参考的底部详情弹层 ===== */
+.gift-sheet-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(26, 22, 18, 0.32);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+.gift-sheet {
+  width: min(430px, 100%);
+  max-height: 88vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 8px 18px calc(18px + env(safe-area-inset-bottom));
+  border-radius: 24px 24px 0 0;
+  background: #ffffff;
+  color: #231f1b;
+  box-shadow: 0 -22px 60px -34px rgba(30, 26, 22, 0.55);
+}
+.sheet-grab {
+  width: 36px;
+  height: 4px;
+  margin: 2px auto 10px;
+  border-radius: 999px;
+  background: #e7e2da;
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0 14px;
+}
+.sheet-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.sheet-close {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #f7f5f1;
+  color: #6d675f;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.16s ease, transform 0.16s ease;
+}
+.sheet-close:hover { background: #efece6; }
+.sheet-close:active { transform: scale(0.94); }
+.detail-card {
+  display: flex;
+  gap: 12px;
+  padding: 10px;
+  border: 1px solid #f0ece5;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 12px 26px -24px rgba(40, 34, 28, 0.55);
+}
+.detail-thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #f6efe2;
+  font-size: 32px;
+  line-height: 1;
+}
+.detail-thumb :deep(img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.detail-thumb :deep(.safe-image-fallback) {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font-size: 0;
+}
+.detail-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.detail-name {
+  margin: 0;
+  overflow: hidden;
+  color: #231f1b;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-price {
+  margin: 0;
+  color: #c8452f;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.detail-label { margin: 3px 0 0; color: #9c958b; font-size: 10.5px; letter-spacing: 0.04em; }
+.detail-desc {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: #6f6961;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.detail-info {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #f7f5f1;
+  display: grid;
+  gap: 7px;
+  color: #9c958b;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+}
+.detail-info b {
+  min-width: 0;
+  overflow: hidden;
+  color: #231f1b;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-info .row { display: flex; gap: 6px; min-width: 0; }
+.detail-info .row span { flex: none; }
+.detail-note-label {
+  margin: 16px 2px 7px;
+  color: #9c958b;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+}
+.detail-note {
+  padding: 11px 12px;
+  border: 1px solid #efeae2;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #231f1b;
+  font-size: 11.5px;
+  line-height: 1.65;
+  word-break: break-word;
+}
+.detail-note.is-empty { color: #9c958b; }
+.sheet-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 20px;
+}
+.sheet-actions.is-single { grid-template-columns: 1fr; }
+.sheet-actions .btn {
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid #dfd8ce;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #231f1b;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+.sheet-actions .btn:hover { background: #faf8f4; }
+.sheet-actions .btn:active { transform: scale(0.985); }
+.sheet-actions .btn.primary {
+  border-color: #171512;
+  background: #171512;
+  color: #ffffff;
+}
+.sheet-actions .btn.primary:hover { background: #000000; }
+.gift-sheet-enter-active, .gift-sheet-leave-active { transition: opacity 0.22s ease; }
+.gift-sheet-enter-active .gift-sheet, .gift-sheet-leave-active .gift-sheet {
+  transition: transform 0.3s cubic-bezier(0.32, 0.72, 0.24, 1);
+}
+.gift-sheet-enter-from, .gift-sheet-leave-to { opacity: 0; }
+.gift-sheet-enter-from .gift-sheet, .gift-sheet-leave-to .gift-sheet { transform: translateY(102%); }
+@media (max-width: 360px) {
+  .gift-thumb { width: 42px; height: 42px; }
+  .detail-thumb { width: 60px; height: 60px; }
+}
+
+.transfer-detail-card .transfer-detail-icon {
+  color: #171512;
+  background: #f7f5f1;
+}
+.transfer-detail-card .transfer-detail-icon :deep(svg) {
+  width: 34px;
+  height: 34px;
+}
+.transfer-detail-card .transfer-detail-amount {
+  color: #171512;
+}
 </style>
 
 

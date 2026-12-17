@@ -14,18 +14,11 @@ export const CHAT_TOOL_CATALOG = [
     description: '从设备选择并发送照片；点击聊天中的照片可放大查看。',
   },
   {
-    id: 'location',
-    label: '位置',
-    icon: 'location',
-    category: '消息与媒体',
-    description: '发送位置卡片，并自行填写当前地点名称。',
-  },
-  {
     id: 'gift',
     label: '礼物',
     icon: 'gift',
     category: '消息与媒体',
-    description: '自定义礼物名称与留言，以礼物卡片发送给对方。',
+    description: '打开心意集市选择商品、许愿或送礼，与「我想要这个！」共用商品库和心愿单。',
   },
   {
     id: 'nudge',
@@ -33,6 +26,13 @@ export const CHAT_TOOL_CATALOG = [
     icon: 'nudge',
     category: '消息与媒体',
     description: '选择动作和前置符号发送拍一拍；联系人也可能主动拍你。',
+  },
+  {
+    id: 'listenTogether',
+    label: '邀请一起听歌',
+    icon: 'music',
+    category: '消息与媒体',
+    description: '向当前联系人发出一起听歌邀请，对方接受后随机播放一首音乐。',
   },
   {
     id: 'voiceCall',
@@ -53,7 +53,7 @@ export const CHAT_TOOL_CATALOG = [
     label: '转账',
     icon: 'transfer',
     category: '消息与媒体',
-    description: '自定义转账金额和留言，也可以点选 520、1314 等快捷金额。',
+    description: '打开转账弹窗，支持我/TA 转账、常用金额、随机金额、自定义金额、留言和转账封面。',
   },
   {
     id: 'decision',
@@ -62,6 +62,14 @@ export const CHAT_TOOL_CATALOG = [
     category: '辅助工具',
     description: '输入问题和候选项，让 TA 随机选择一个或多个结果；结果可以先预览，再发送到聊天。',
     hint: '随机抽取问题结果',
+  },
+  {
+    id: 'ask',
+    label: '问问他',
+    icon: 'chatQuestion',
+    category: '辅助工具',
+    description: '出单选题、多选题、文字题、满意度或意愿度题给 TA；TA 会在设定时间后作答，并把结果留在问答卡里。',
+    hint: '让 TA 回答你的问题',
   },
   {
     id: 'search',

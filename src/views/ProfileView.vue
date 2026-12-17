@@ -36,7 +36,6 @@ const backgroundNotice = ref('')
 let backgroundNoticeTimer = null
 
 const relatedItems = [
-  { key: 'cards', label: '字卡库', hint: '管理抽卡回复内容' },
   { key: 'stickers', label: '表情包', hint: '管理可用表情' },
   { key: 'chatBackground', label: '聊天背景', hint: '设置单个或全部会话背景' },
   { key: 'frequency', label: '回复频率', hint: '调整自动回复速度' },
@@ -121,11 +120,7 @@ function openRelated(key) {
     openContactEditor(null)
     return
   }
-  if (key === 'cards') {
-    store.cardLibraryContactId = currentContact.value.id
-    go('cardLibrary')
-    return
-  }
+
   if (key === 'chatBackground') {
     if (expandedRelated.value !== key) {
       backgroundContactId.value = currentContact.value.id
@@ -360,7 +355,7 @@ function initials(contact) {
       </summary>
       <div class="profile-about-body">
         <p><strong>作者</strong><span>南岭</span></p>
-        <p><strong>当前版本</strong><span>Zhengdu2.0.4</span></p>
+        <p><strong>当前版本</strong><span>Zhengdu3.0</span></p>
         <button class="about-notice-button" type="button" @click="welcomeNoticeOpen = true">查看公告</button>
       </div>
     </details>
@@ -803,9 +798,11 @@ function initials(contact) {
   flex: none;
   width: 32px;
   height: 32px;
-  border: 1px solid var(--theme-border);
-  border-radius: 50%;
-  background: #ffffff;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--theme-primary);
   font-size: 18px;
   cursor: pointer;

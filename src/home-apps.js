@@ -14,4 +14,7 @@ export const HOME_APP_ITEMS = [
   { id: 'memory', label: '纪念日', glyph: 'heart' },
   { id: 'avatarLib', label: '头像库', glyph: 'user' },
   { id: 'wishlist', label: '我想要这个！', glyph: 'wishlist' },
+  { id: 'worldSense', label: '世界感知', glyph: 'stats' },
+  { id: 'widgets', label: '小组件', glyph: 'multi' },
+  { id: 'sticky', label: '便签', glyph: 'note' },
 ]

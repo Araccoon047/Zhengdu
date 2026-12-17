@@ -1,7 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { store } from '../store'
-import { avatarFrameStyle } from '../avatar-frame-style'
 import LineGlyph from './LineGlyph.vue'
 import {
   answerIncomingCall,
@@ -22,6 +21,12 @@ const position = ref(null)
 const dragging = ref(false)
 let dragOffsetX = 0
 let dragOffsetY = 0
+let dragStartX = 0
+let dragStartY = 0
+let dragMoved = false
+let collapsedPress = false
+let collapsedLongPress = false
+let collapsedHoldTimer = 0
 
 const call = computed(() => chatState.call)
 const contact = computed(() => contactById(call.value?.contactId))
@@ -91,6 +96,35 @@ function clampPosition() {
   }
 }
 
+function clearCollapsedHold() {
+  if (collapsedHoldTimer) clearTimeout(collapsedHoldTimer)
+  collapsedHoldTimer = 0
+}
+function endCollapsedCall() {
+  if (call.value?.direction === 'incoming' && call.value?.status !== '通话中') declineIncomingCall()
+  else finishCurrentCall()
+}
+function startCollapsedPress(event) {
+  if (event.button !== 0) return
+  collapsedPress = true
+  collapsedLongPress = false
+  startDrag(event)
+  if (!dragging.value) {
+    collapsedPress = false
+    return
+  }
+  clearCollapsedHold()
+  collapsedHoldTimer = window.setTimeout(() => {
+    if (!collapsedPress || dragMoved) return
+    collapsedLongPress = true
+    collapsedPress = false
+    clearCollapsedHold()
+    window.removeEventListener('pointermove', onDrag)
+    window.removeEventListener('pointerup', stopDrag)
+    dragging.value = false
+    endCollapsedCall()
+  }, 650)
+}
 function startDrag(event) {
   if (event.button !== 0 || event.target.closest('button')) return
   const element = windowRef.value
@@ -99,6 +133,9 @@ function startDrag(event) {
   position.value = { x: rect.left, y: rect.top }
   dragOffsetX = event.clientX - rect.left
   dragOffsetY = event.clientY - rect.top
+  dragStartX = event.clientX
+  dragStartY = event.clientY
+  dragMoved = false
   dragging.value = true
   window.addEventListener('pointermove', onDrag)
   window.addEventListener('pointerup', stopDrag, { once: true })
@@ -106,6 +143,10 @@ function startDrag(event) {
 
 function onDrag(event) {
   if (!dragging.value) return
+  if (!dragMoved && Math.hypot(event.clientX - dragStartX, event.clientY - dragStartY) > 5) {
+    dragMoved = true
+    clearCollapsedHold()
+  }
   const element = windowRef.value
   if (!element) return
   const rect = element.getBoundingClientRect()
@@ -120,10 +161,14 @@ function onDrag(event) {
 }
 
 function stopDrag() {
+  clearCollapsedHold()
+  const shouldExpand = collapsedPress && !dragMoved && !collapsedLongPress
+  collapsedPress = false
+  collapsedLongPress = false
   dragging.value = false
   window.removeEventListener('pointermove', onDrag)
+  if (shouldExpand) toggleCallExpanded()
 }
-
 watch(
   () => expanded.value,
   async () => {
@@ -144,6 +189,7 @@ onMounted(() => {
   window.addEventListener('resize', clampPosition)
 })
 onUnmounted(() => {
+  clearCollapsedHold()
   window.removeEventListener('pointermove', onDrag)
   window.removeEventListener('pointerup', stopDrag)
   window.removeEventListener('resize', clampPosition)
@@ -165,10 +211,9 @@ onUnmounted(() => {
           <button type="button" aria-label="收起通话窗口" @click.stop="toggleCallExpanded">−</button>
         </div>
         <div class="call-window-body">
-          <span class="call-window-avatar echoes-avatar-other" :data-avatar-frame-skin-id="isGroup ? 'none' : contact.avatarFrameSkin || 'none'" :style="{ background: isGroup ? (group.color || 'var(--theme-primary)') : contact.color }">
+          <span class="call-window-avatar echoes-avatar-other" :style="{ background: isGroup ? (group.color || 'var(--theme-primary)') : contact.color }">
             <img v-if="isGroup ? group.avatarImage : contact.avatarImage" :src="isGroup ? group.avatarImage : contact.avatarImage" alt="" />
             <template v-else>{{ isGroup ? (group.avatar || '群') : contact.avatar }}</template>
-            <img v-if="!isGroup && contact.avatarFrame" class="call-avatar-frame" :src="contact.avatarFrame" :style="avatarFrameStyle(contact)" alt="" />
           </span>
           <strong class="call-window-name">{{ callName }}</strong>
           <span class="call-window-status">{{ statusText }}</span>
@@ -191,14 +236,23 @@ onUnmounted(() => {
         </div>
       </template>
 
-      <div v-else class="collapsed-call" @pointerdown="startDrag">
-        <span class="collapsed-icon">{{ isGroup ? '群' : (call.kind === 'video' ? '▣' : '☎') }}</span>
-        <span class="collapsed-copy">
-          <strong>{{ callName }}</strong>
-          <small>{{ statusText }}</small>
+      <div
+        v-else
+        class="collapsed-call"
+        role="button"
+        tabindex="0"
+        aria-label="展开通话窗口，长按结束通话"
+        title="点击展开，长按挂断"
+        @pointerdown="startCollapsedPress"
+        @contextmenu.prevent
+        @keydown.enter.prevent="toggleCallExpanded"
+        @keydown.space.prevent="toggleCallExpanded"
+      >
+        <span class="collapsed-avatar" :style="{ background: isGroup ? (group.color || 'var(--theme-primary)') : contact.color }">
+          <img v-if="isGroup ? group.avatarImage : contact.avatarImage" :src="isGroup ? group.avatarImage : contact.avatarImage" alt="" />
+          <template v-else>{{ isGroup ? (group.avatar || '群') : contact.avatar }}</template>
         </span>
-        <button type="button" aria-label="展开通话窗口" @click.stop="toggleCallExpanded">⌃</button>
-        <button v-if="!isGroup || call.userJoined" class="collapsed-hangup" type="button" aria-label="退出或结束通话" @click.stop="finishCurrentCall">×</button>
+        <strong class="collapsed-name">{{ callName }}</strong>
       </div>
     </div>
   </transition>
@@ -279,18 +333,7 @@ onUnmounted(() => {
   object-fit: cover;
 }
 
-.call-window-avatar > .call-avatar-frame {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 120%;
-  height: 120%;
-  max-width: none;
-  border-radius: 0;
-  object-fit: contain;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
+
 
 .call-window-name {
   color: var(--theme-primary);
@@ -449,4 +492,65 @@ onUnmounted(() => {
 .collapsed-copy strong{color:#fff}.collapsed-copy small{color:rgba(255,255,255,.62)}
 .collapsed-hangup{background:rgba(255,78,94,.24)!important;border-color:rgba(255,108,120,.35)!important;color:#fff!important}
 @media(max-width:560px){.call-window{width:min(224px,calc(100vw - 30px))}.call-window.is-collapsed{width:min(208px,calc(100vw - 30px))}}
+/* 最小号通话悬浮胶囊 */
+.call-window.is-collapsed{
+  width:max-content;
+  min-width:110px;
+  max-width:170px;
+  height:auto;
+  border-radius:999px;
+  overflow:hidden;
+  background:rgba(8,10,14,.72)!important;
+  box-shadow:0 6px 18px rgba(0,0,0,.22)!important;
+}
+.collapsed-call{
+  width:auto;
+  min-width:0;
+  height:36px;
+  padding:4px 9px 4px 4px;
+  gap:7px;
+  cursor:pointer;
+  border-radius:999px;
+  transition:background .16s ease,transform .12s ease;
+}
+.collapsed-call:hover{background:rgba(255,255,255,.06)}
+.collapsed-call:active{transform:scale(.97)}
+.collapsed-avatar{
+  flex:none;
+  width:28px;
+  height:28px;
+  border-radius:9px;
+  overflow:hidden;
+  display:grid;
+  place-items:center;
+  color:#fff;
+  font-size:12px;
+  font-weight:800;
+  line-height:1;
+}
+.collapsed-avatar img{width:100%;height:100%;object-fit:cover;border-radius:9px;display:block}
+.collapsed-name{
+  min-width:0;
+  max-width:118px;
+  overflow:hidden;
+  color:#fff;
+  font-size:11.5px;
+  font-weight:600;
+  line-height:1.2;
+  letter-spacing:.01em;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+@media(max-width:560px){
+  .call-window.is-collapsed{width:max-content;min-width:108px;max-width:min(170px,calc(100vw - 24px))}
+  .collapsed-name{max-width:104px}
+}
+.call-window-head button {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: #fff !important;
+}
+
 </style>

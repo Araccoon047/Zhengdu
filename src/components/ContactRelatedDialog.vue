@@ -169,9 +169,11 @@ function save() {
 .related-head button {
   width: 32px;
   height: 32px;
-  border: 1px solid var(--theme-border);
-  border-radius: 50%;
-  background: #ffffff;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--theme-primary);
   font-size: 18px;
   cursor: pointer;

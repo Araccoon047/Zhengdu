@@ -92,8 +92,8 @@ function cycleMode() {
 
 <style scoped>
 .music-widget{width:100%;height:100%;min-height:0;overflow:hidden;container-type:size}
-.music-widget.layout-wide{padding:9px 11px;border:1px solid var(--theme-border-soft);border-radius:20px;background:var(--theme-surface);display:flex;flex-direction:column;gap:4px}
-.music-widget.layout-square{display:flex;flex-direction:column;box-sizing:border-box;padding:1px;border:0;border-radius:20px;background:transparent;overflow:hidden}
+.music-widget.layout-wide{padding:9px 11px;border:1px solid var(--theme-border-soft);border-radius:var(--widget-radius,20px);background:var(--theme-surface);display:flex;flex-direction:column;gap:4px}
+.music-widget.layout-square{display:flex;flex-direction:column;box-sizing:border-box;padding:1px;border:0;border-radius:var(--widget-radius,20px);background:transparent;overflow:hidden}
 .mw-head{display:flex;align-items:center;justify-content:space-between;color:var(--theme-muted);font-size:8px;letter-spacing:.08em}
 .mw-bars{height:14px;display:flex;align-items:center;gap:2px}.mw-bars i{display:block;width:2px;height:7px;border-radius:2px;background:var(--theme-primary);opacity:.35}.mw-bars.playing i{animation:mw-bar .9s ease-in-out infinite alternate}.mw-bars.playing i:nth-child(2){animation-duration:1.1s}.mw-bars.playing i:nth-child(3){animation-duration:.75s}.mw-bars.playing i:nth-child(4){animation-duration:1.3s}
 @keyframes mw-bar{from{transform:scaleY(.45);opacity:.38}to{transform:scaleY(1.2);opacity:1}}

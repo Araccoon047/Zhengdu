@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onUnmounted, watch } from 'vue'
 import { contactById, contactDisplayName, updateContact } from '../chat'
-import { settings } from '../settings'
+import { saveSettingsNow, settings } from '../settings'
 import { store, go } from '../store'
 import systemCardsData from '../data/system-cards.json'
 import { SYSTEM_GIFT_GROUPS } from '../gift-data'
@@ -58,6 +58,14 @@ const systemComposerOpen = ref(false)
 const systemCustomText = ref('')
 const editingSystemCardId = ref('')
 const editingSystemCardText = ref('')
+const editingCustomCardId = ref('')
+const editingCustomCardText = ref('')
+const cardEditorOpen = ref(false)
+const cardEditorKind = ref('custom')
+const cardEditorTarget = ref(null)
+const cardEditorText = ref('')
+const cardEditorGroupId = ref('')
+const cardEditorSystemGroupIndex = ref(0)
 
 let longPressTimer = null
 let longPressStartY = 0
@@ -294,28 +302,102 @@ function deleteSystemLockSelection() {
   closeSystemLockDialog()
 }
 
-function startEditSystemCard(card) {
-  editingSystemCardId.value = card.id
-  editingSystemCardText.value = card.text
+
+function openCardEditor(card, kind = 'custom') {
+  if (!card) return
+  cardEditorKind.value = kind
+  cardEditorTarget.value = card
+  cardEditorText.value = card.text
+  cardEditorGroupId.value = kind === 'custom' ? (card.groupId || '') : ''
+  cardEditorSystemGroupIndex.value = Number(card.groupKey ?? 0) || 0
+  cardEditorOpen.value = true
 }
-function cancelEditSystemCard() {
-  editingSystemCardId.value = ''
-  editingSystemCardText.value = ''
+function closeCardEditor() {
+  cardEditorOpen.value = false
+  cardEditorTarget.value = null
+  cardEditorText.value = ''
+  cardEditorGroupId.value = ''
+  cardEditorSystemGroupIndex.value = 0
 }
-function saveSystemCard(card) {
-  const text = editingSystemCardText.value.trim()
-  if (!text) return
+function persistCustomCards() {
+  if (!contact.value) return
+  updateContact(contact.value.id, {
+    cardGroups: groups.value,
+    cards: cards.value,
+  })
+}
+function saveCardEditor() {
+  const card = cardEditorTarget.value
+  const text = cardEditorText.value.trim()
+  if (!card || !text) return
+  if (cardEditorKind.value === 'custom') {
+    const target = cards.value.find((item) => item.id === card.id)
+    if (!target) return
+    target.text = text
+    target.groupId = cardEditorGroupId.value || ''
+    status.value = '字卡已自动保存'
+  } else if (card.custom) {
+    const target = (settings.systemCustomCards || []).find((item) => item.id === card.id)
+    if (!target) return
+    target.text = text
+    target.groupIndex = Math.max(0, Number(cardEditorSystemGroupIndex.value) || 0)
+    saveSettingsNow()
+    status.value = '系统字卡已自动保存'
+  } else {
+    const oldGroup = Math.max(0, Number(card.groupKey) || 0)
+    const nextGroup = Math.max(0, Number(cardEditorSystemGroupIndex.value) || 0)
+    if (nextGroup === oldGroup) {
+      settings.systemCardEdits = {
+        ...(settings.systemCardEdits || {}),
+        [card.id]: text,
+      }
+    } else {
+      settings.systemHiddenCardIds = [...new Set([...(settings.systemHiddenCardIds || []), card.id])]
+      settings.systemCustomCards = [
+        ...(settings.systemCustomCards || []),
+        {
+          id: makeId('sys-move'),
+          categoryKey: card.categoryKey,
+          groupIndex: nextGroup,
+          text,
+        },
+      ]
+      const edits = { ...(settings.systemCardEdits || {}) }
+      delete edits[card.id]
+      settings.systemCardEdits = edits
+    }
+    saveSettingsNow()
+    status.value = '系统字卡已自动保存'
+  }
+  closeCardEditor()
+}
+function toggleCustomCardOff(card) {
+  const target = cards.value.find((item) => item.id === card.id)
+  if (!target) return
+  target.off = target.off !== true
+  status.value = target.off ? '字卡已停用 · 自动保存' : '字卡已恢复 · 自动保存'
+}
+function toggleSystemCardOff(card) {
+  if (!card) return
   if (card.custom) {
     const target = (settings.systemCustomCards || []).find((item) => item.id === card.id)
-    if (target) target.text = text
+    if (!target) return
+    target.off = target.off !== true
   } else {
-    settings.systemCardEdits = {
-      ...(settings.systemCardEdits || {}),
-      [card.id]: text,
-    }
+    const list = Array.isArray(settings.systemDisabledCardIds) ? [...settings.systemDisabledCardIds] : []
+    const at = list.indexOf(card.id)
+    if (at >= 0) list.splice(at, 1)
+    else list.push(card.id)
+    settings.systemDisabledCardIds = list
   }
-  status.value = '系统字卡已修改，保存设置后立即生效'
-  cancelEditSystemCard()
+  saveSettingsNow()
+  status.value = '系统字卡状态已自动保存'
+}
+function startEditCustomCard(card) {
+  openCardEditor(card, 'custom')
+}
+function startEditSystemCard(card) {
+  openCardEditor(card, 'system')
 }
 function deleteSystemCard(card) {
   if (!window.confirm(`删除系统字卡「${card.text}」？`)) return
@@ -324,9 +406,9 @@ function deleteSystemCard(card) {
   } else {
     settings.systemHiddenCardIds = [...new Set([...(settings.systemHiddenCardIds || []), card.id])]
   }
-  status.value = '已删除系统字卡，可随时在系统预设中恢复'
-}
-function restoreSystemCards() {
+  saveSettingsNow()
+  status.value = '已删除系统字卡 · 自动保存'
+}function restoreSystemCards() {
   settings.systemHiddenCardIds = []
   settings.systemDeletedCardGroups = []
   status.value = '已恢复所有被删除的系统字卡和分组'
@@ -506,7 +588,7 @@ function onGroupPointerMove(event) {
   const [moved] = reordered.splice(from, 1)
   reordered.splice(to, 0, moved)
   groups.value = reordered
-  status.value = '分组顺序已调整，点击保存后生效'
+  status.value = '分组顺序已调整 · 自动保存'
 }
 function finishGroupPress() {
   clearLongPressTimer()
@@ -537,7 +619,23 @@ function cancelEditGroup() {
   editingGroupId.value = ''
   editingGroupName.value = ''
 }
+let customAutoSaveTimer = null
+watch(
+  [cards, groups],
+  () => {
+    if (!contact.value) return
+    clearTimeout(customAutoSaveTimer)
+    customAutoSaveTimer = setTimeout(() => {
+      customAutoSaveTimer = null
+      persistCustomCards()
+    }, 120)
+  },
+  { deep: true }
+)
 onUnmounted(() => {
+  clearTimeout(customAutoSaveTimer)
+  customAutoSaveTimer = null
+  persistCustomCards()
   clearLongPressTimer()
   window.removeEventListener('pointermove', onGroupPointerMove)
   window.removeEventListener('pointerup', finishGroupPress)
@@ -605,7 +703,7 @@ function loadMoreSystem() {
 }
 function closeWindow() {
   store.cardLibraryContactId = null
-  go('profile')
+  go('home')
 }
 function save() {
   if (!contact.value) return
@@ -616,28 +714,39 @@ function save() {
   })
   closeWindow()
 }
+function setLibraryTab(tab) {
+  libraryTab.value = tab === 'preset' ? 'preset' : 'custom'
+}
+function focusLibrarySearch() {
+  document.querySelector('.cardlib-window .group-search')?.focus()
+}
+function toggleLibraryComposer() {
+  if (libraryTab.value === 'preset') systemComposerOpen.value = !systemComposerOpen.value
+  else composerOpen.value = !composerOpen.value
+}
 </script><template>
   <section v-if="contact" class="cardlib-window">
-    <header class="cardlib-head">
-      <div class="library-tabs" role="tablist" aria-label="字卡库分类">
-        <button type="button" class="library-tab" :class="{ active: libraryTab === 'custom' }" role="tab" :aria-selected="libraryTab === 'custom'" @click="libraryTab = 'custom'">
-          <span>我的字卡</span><small>{{ cards.length }}</small>
-        </button>
-        <button type="button" class="library-tab" :class="{ active: libraryTab === 'preset' }" role="tab" :aria-selected="libraryTab === 'preset'" @click="libraryTab = 'preset'">
-          <span>系统预设</span><small>{{ effectiveSystemCardCount }}</small>
-        </button>
+    <header class="cards-greet cardlib-yanxu-head">
+      <div>
+        <div class="g-eyebrow">{{ libraryTab === 'preset' ? 'PRESETS' : 'CARDS' }}</div>
+        <div class="g-hi">{{ libraryTab === 'preset' ? '系统预设' : '字卡库' }}</div>
+        <div class="g-sub">{{ contactDisplayName(contact) }} · {{ libraryTab === 'preset' ? effectiveSystemCardCount : cards.length }} 张</div>
       </div>
+
     </header>
+    <div class="cards-scopes" role="tablist" aria-label="字卡库分类">
+      <button type="button" class="cards-scope" :data-active="libraryTab === 'custom' ? 'true' : null" @click="setLibraryTab('custom')">我的字卡<span class="scope-count">{{ cards.length }}</span></button>
+      <button type="button" class="cards-scope" :data-active="libraryTab === 'preset' ? 'true' : null" @click="setLibraryTab('preset')">系统预设<span class="scope-count">{{ effectiveSystemCardCount }}</span></button>
+    </div>
+    <div class="group-search-wrap">
+      <input v-if="libraryTab === 'custom'" v-model="search" class="group-search" type="search" placeholder="搜索字卡、所在分组" />
+      <input v-else v-model="systemSearch" class="group-search" type="search" placeholder="搜索全部系统预设字卡" />
+      <button type="button" class="home-add cards-plus" aria-label="添加字卡" title="添加字卡" @click="toggleLibraryComposer">+</button>
+    </div>
 
     <template v-if="libraryTab === 'custom'">
-      <div class="library-toolbar">
-        <label class="card-search">
-          <span class="search-glyph" aria-hidden="true">⌕</span>
-          <input v-model="search" type="search" placeholder="搜索字卡、所在分组" />
-        </label>
-        <button class="toolbar-button" type="button" @click="composerOpen = !composerOpen">{{ composerOpen ? '收起' : '＋ 添加' }}</button>
-      </div>
-      <div class="group-strip" role="tablist" aria-label="我的字卡分组">
+      <div class="cards-group-bar" role="tablist" aria-label="我的字卡分组">
+        <div class="cards-group-tabs">
         <button v-for="group in fixedGroupTabs" :key="group.id" type="button" class="group-chip" :class="{ active: selectedGroup === group.id }" @click="handleGroupClick(group)">
           <span>{{ group.name }}</span><small>{{ groupCount(group.id) }}</small>
         </button>
@@ -649,6 +758,7 @@ function save() {
           </button>
         </div>
         <button type="button" class="group-chip add" @click="newGroupOpen = !newGroupOpen">{{ newGroupOpen ? '收起' : '＋ 分组' }}</button>
+        </div>
       </div>
 
       <div v-if="selectedCustomGroup" class="group-actions">
@@ -703,21 +813,21 @@ function save() {
                 <span class="ccg-count">{{ section.cards.length }}</span>
                 <span class="ccg-rule"></span>
               </header>
-              <article v-for="card in section.cards" :key="card.id" class="cc-item">
-                <span class="cc-ico" aria-hidden="true">“</span>
-                <div class="cc-txt">
-                  <p class="cc-copy">{{ card.text }}</p>
-                  <div class="cc-meta">
-                    <span class="cc-type">{{ groupName(card.groupId) }}</span>
-                    <span>{{ Array.from(card.text).length }} 字</span>
-                  </div>
+              <article v-for="card in section.cards" :key="card.id" :class="['card-item', { off: card.off }]">
+                <div class="card-main">
+                  <span class="card-text">{{ card.text }}</span>
+                  <em v-if="card.off" class="card-off-tag">已停用</em>
                 </div>
-                <div class="cc-actions">
-                  <select :value="card.groupId" aria-label="移动到分组" @change="changeCardGroup(card, $event)">
-                    <option value="">未分组</option>
-                    <option v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</option>
-                  </select>
-                  <button type="button" class="cc-delete" aria-label="删除字卡" title="删除字卡" @click="removeCard(card)">×</button>
+                <div class="card-foot">
+                  <span class="card-grp">{{ groupName(card.groupId) }}</span>
+                  <div class="card-actions">
+                    <button type="button" class="card-off" :title="card.off ? '恢复使用' : '停用这张'" :aria-label="card.off ? '恢复使用' : '停用这张'" @click="toggleCustomCardOff(card)">
+                      <svg v-if="card.off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>
+                      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+                    </button>
+                    <button type="button" class="card-edit" title="编辑" aria-label="编辑" @click="startEditCustomCard(card)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 19.5h4L19 9a2.12 2.12 0 0 0-3-3L5.5 16.5z"/><path d="M13.5 7.5l3 3"/></svg></button>
+                    <button type="button" class="card-delete" title="删除" aria-label="删除" @click="removeCard(card)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6.5h17"/><path d="M8.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v1.5"/><path d="M18.5 6.5l-.85 12.35a2 2 0 0 1-2 1.65H8.35a2 2 0 0 1-2-1.65L5.5 6.5"/><path d="M10 10.5v6.5M14 10.5v6.5"/></svg></button>
+                  </div>
                 </div>
               </article>
             </section>
@@ -789,21 +899,20 @@ function save() {
                 <span class="ccg-count">{{ section.cards.length }}</span>
                 <span class="ccg-rule"></span>
               </header>
-              <article v-for="card in section.cards" :key="card.id" class="cc-item system-card-item">
-                <span class="cc-ico" aria-hidden="true">“</span>
-                <div v-if="editingSystemCardId === card.id" class="cc-txt cc-edit-copy">
-                  <input v-model="editingSystemCardText" type="text" maxlength="200" @keydown.enter.prevent="saveSystemCard(card)" />
-                  <div class="cc-card-actions">
-                    <button type="button" @click="saveSystemCard(card)">确定</button>
-                    <button type="button" @click="cancelEditSystemCard">取消</button>
-                  </div>
+              <article v-for="card in section.cards" :key="card.id" :class="['card-item system-card-item', { off: card.off }]">
+                <div class="card-main">
+                  <span class="card-text">{{ card.text }}</span>
+                  <em v-if="card.off" class="card-off-tag">已停用</em>
                 </div>
-                <div v-else class="cc-txt">
-                  <p class="cc-copy">{{ card.text }}</p>
-                  <div class="cc-meta"><span class="cc-type">{{ card.categoryLabel }}</span><span>{{ card.groupName }}</span></div>
-                  <div class="cc-card-actions">
-                    <button type="button" @click="startEditSystemCard(card)">编辑</button>
-                    <button class="danger" type="button" @click="deleteSystemCard(card)">删除</button>
+                <div class="card-foot">
+                  <span class="card-grp">{{ card.groupName }}</span>
+                  <div class="card-actions">
+                    <button type="button" class="card-off" :title="card.off ? '恢复使用' : '停用这张'" :aria-label="card.off ? '恢复使用' : '停用这张'" @click="toggleSystemCardOff(card)">
+                      <svg v-if="card.off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>
+                      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+                    </button>
+                    <button type="button" class="card-edit" title="编辑" aria-label="编辑" @click="startEditSystemCard(card)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 19.5h4L19 9a2.12 2.12 0 0 0-3-3L5.5 16.5z"/><path d="M13.5 7.5l3 3"/></svg></button>
+                    <button type="button" class="card-delete" title="删除" aria-label="删除" @click="deleteSystemCard(card)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6.5h17"/><path d="M8.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v1.5"/><path d="M18.5 6.5l-.85 12.35a2 2 0 0 1-2 1.65H8.35a2 2 0 0 1-2-1.65L5.5 6.5"/><path d="M10 10.5v6.5M14 10.5v6.5"/></svg></button>
                   </div>
                 </div>
               </article>
@@ -817,11 +926,7 @@ function save() {
       </div>
     </template>
 
-    <footer class="cardlib-actions">
-      <span class="footer-stat">我的 {{ cards.length }} 张 · 系统 {{ effectiveSystemCardCount }} 张</span>
-      <button class="cancel" type="button" @click="closeWindow">关闭</button>
-      <button class="save" type="button" @click="save">保存</button>
-    </footer>
+
 
     <div v-if="systemLockDialogOpen" class="system-lock-layer" @click.self="closeSystemLockDialog">
       <div class="system-lock-card" @click.stop>
@@ -868,6 +973,32 @@ function save() {
           <button type="button" @click="finishDeleteGroup(false)">仅删除分组</button>
           <button type="button" class="danger" @click="finishDeleteGroup(true)">连同字卡删除</button>
         </div>
+      </div>
+    </div>
+    <div v-if="cardEditorOpen" class="card-editor-layer" @click.self="closeCardEditor">
+      <div class="card-editor-dialog" role="dialog" aria-modal="true" aria-label="编辑字卡">
+        <header>
+          <strong>编辑字卡</strong>
+          <button type="button" aria-label="关闭编辑字卡" @click="closeCardEditor">×</button>
+        </header>
+        <textarea v-model="cardEditorText" maxlength="500" rows="5" placeholder="写下字卡内容"></textarea>
+        <label v-if="cardEditorKind === 'custom'" class="card-editor-group">
+          <span>所属分组</span>
+          <select v-model="cardEditorGroupId">
+            <option value="">未分组</option>
+            <option v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</option>
+          </select>
+        </label>
+        <label v-else class="card-editor-group">
+          <span>所属分组</span>
+          <select v-model.number="cardEditorSystemGroupIndex">
+            <option v-for="(group, index) in (systemCategory?.groups || [])" :key="index" :value="index">{{ group.name || `分组 ${index + 1}` }}</option>
+          </select>
+        </label>
+        <footer>
+          <button type="button" @click="closeCardEditor">取消</button>
+          <button type="button" class="primary" @click="saveCardEditor">保存</button>
+        </footer>
       </div>
     </div>
   </section>
@@ -996,11 +1127,6 @@ function save() {
 .system-toolbar { padding-top: 8px; }
 .system-summary { padding-top: 7px; }
 .system-body { padding-top: 7px; }
-.cardlib-actions { flex: none; position: relative; z-index: 7; padding: 8px 12px; border-top: 1px solid var(--theme-border-soft); background: var(--theme-surface); display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.footer-stat { min-width: 0; margin-right: auto; overflow: hidden; color: var(--theme-muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
-.cardlib-actions button { padding: 8px 14px; border-radius: 11px; font-size: 10.5px; font-weight: 800; cursor: pointer; }
-.cardlib-actions .cancel { border: 1px solid var(--theme-border-soft); background: var(--theme-soft); color: var(--theme-text); }
-.cardlib-actions .save { border: 0; background: var(--theme-primary); color: var(--theme-inverse); }
 .delete-layer { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: rgba(var(--theme-overlay-rgb), .3); }
 .delete-card { width: min(360px, 100%); padding: 16px; border: 1px solid var(--theme-border); border-radius: 17px; background: var(--theme-surface); box-shadow: 0 14px 36px rgba(var(--theme-overlay-rgb), .18); }
 .delete-card strong { color: var(--theme-primary); font-size: 13px; }
@@ -1031,8 +1157,6 @@ function save() {
   .system-category-strip { padding: 8px 8px 0; gap: 5px; }
   .system-category { min-width: 84px; padding: 6px 8px; font-size: 8.8px; }
   .system-toolbar { padding-top: 7px; }
-  .cardlib-actions { padding: 7px 9px; gap: 6px; }
-  .footer-stat { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .library-tab, .cc-item { transition: none; }
@@ -1044,7 +1168,7 @@ function save() {
 .system-lock-head { flex:none; padding:14px 15px 11px; display:flex; justify-content:space-between; gap:12px; border-bottom:1px solid var(--theme-border-soft); }
 .system-lock-head strong { display:block; color:var(--theme-primary); font-size:13px; }
 .system-lock-head span { display:block; margin-top:4px; color:var(--theme-muted); font-size:9px; line-height:1.5; }
-.system-lock-head button { width:28px; height:28px; flex:none; padding:0; border:0; border-radius:50%; background:var(--theme-soft); color:var(--theme-text); font-size:17px; cursor:pointer; }
+.system-lock-head button { width:28px; height:28px; flex:none; padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; color:var(--theme-text); font-size:17px; cursor:pointer; }
 .system-lock-list { min-height:0; overflow-y:auto; padding:12px; display:grid; grid-template-columns:1fr 1fr; gap:7px; overscroll-behavior:contain; }
 .system-lock-item { min-width:0; padding:9px; border:1px solid var(--theme-border-soft); border-radius:11px; background:var(--theme-soft); display:flex; align-items:center; gap:8px; cursor:pointer; }
 .system-lock-item.active { border-color:var(--theme-primary); background:var(--theme-pale); }
@@ -1072,4 +1196,47 @@ function save() {
   .system-lock-head { padding:12px 12px 9px; }
   .system-lock-actions { padding:9px 10px 12px; flex-wrap:wrap; }
   .system-lock-actions span { width:100%; margin:0 0 2px; }
-}</style>
+}/* 言序字卡字卡库排版 */
+.cardlib-window{background:var(--theme-bg);color:var(--theme-text);height:100%;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.cardlib-yanxu-head{flex:none;display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:0;padding:14px 16px 2px;background:var(--theme-bg)}
+.cardlib-yanxu-head .g-eyebrow{font-size:10px;letter-spacing:.2em;color:var(--theme-muted);font-weight:600;text-transform:uppercase}
+.cardlib-yanxu-head .g-hi{margin-top:3px;font-size:31px;font-weight:800;letter-spacing:-.02em;line-height:1.15;color:var(--theme-text-strong)}
+.cardlib-yanxu-head .g-sub{margin-top:4px;color:var(--theme-muted);font-size:10px;font-weight:500}
+.cards-head-btns{display:flex;gap:8px;align-items:center}.cards-head-btns .home-add{width:38px;height:38px;padding:0;border:0;border-radius:50%;background:var(--theme-surface);color:var(--theme-text-strong);display:grid;place-items:center;box-shadow:0 1px 3px rgba(var(--theme-overlay-rgb),.05)}.cards-head-btns svg{width:20px;height:20px}.cards-head-btns .home-add:active{opacity:.6;transform:scale(.98)}
+.cards-scopes{flex:none;display:flex;gap:2px;padding:3px;margin:12px 16px 0;border-radius:999px;background:var(--theme-soft);box-shadow:inset 0 0 0 1px rgba(var(--theme-overlay-rgb),.05)}
+.cards-scope{position:relative;flex:1;display:flex;align-items:center;justify-content:center;gap:7px;padding:8px 12px;border:0;border-radius:999px;background:transparent;color:var(--theme-muted);font-family:inherit;font-size:12px;letter-spacing:.5px}.cards-scope[data-active]{background:var(--theme-surface);color:var(--theme-text-strong);font-weight:600;box-shadow:0 1px 2px rgba(var(--theme-overlay-rgb),.1),inset 0 0 0 1px rgba(var(--theme-overlay-rgb),.05)}.cards-scope .scope-count{font-size:10px;color:var(--theme-muted);font-variant-numeric:tabular-nums;letter-spacing:0}
+.group-search-wrap{flex:none;display:flex;align-items:center;gap:8px;padding:8px 16px 2px}.group-search{flex:1;min-width:0;height:44px;box-sizing:border-box;padding:0 15px;border:1px solid var(--theme-border-soft);border-radius:12px;background:var(--theme-surface);color:var(--theme-text-strong);font-size:14px;outline:none}.group-search::placeholder{color:var(--theme-muted)}.group-search:focus{border-color:var(--theme-primary)}.group-search-wrap .home-add{width:44px;height:44px;flex:none;padding:0;border:0;border-radius:50%;background:var(--theme-surface);color:var(--theme-text-strong);font-size:22px;box-shadow:0 1px 3px rgba(var(--theme-overlay-rgb),.05)}
+.cards-group-bar{flex:none;min-width:0;padding:0 16px}.cards-group-tabs{display:flex;align-items:center;gap:7px;overflow-x:auto;padding:10px 0 3px;scrollbar-width:none}.cards-group-tabs::-webkit-scrollbar{display:none}.group-chip{flex:none;display:flex;align-items:center;gap:5px;padding:6px 13px;border:1px solid transparent;border-radius:999px;background:var(--theme-soft);color:var(--theme-muted);font-family:inherit;font-size:11px;white-space:nowrap}.group-chip small{font-size:10px;color:inherit;opacity:.7}.group-chip.active{background:var(--theme-surface);color:var(--theme-text-strong);font-weight:600;box-shadow:inset 0 0 0 1px rgba(var(--theme-overlay-rgb),.12)}.group-chip.add{background:transparent;color:var(--theme-muted);padding-left:4px;padding-right:4px}.group-chip-wrap.is-dragging{opacity:.62;transform:scale(.97)}
+.library-summary{flex:none;display:flex;align-items:baseline;gap:7px;padding:5px 16px 9px;color:var(--theme-muted);font-size:9.5px}.library-summary strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--theme-text-strong);font-size:12px}.library-summary small{flex:none;color:var(--theme-primary);font-weight:700}.library-summary em{flex:none;margin-left:auto;color:var(--theme-accent-warm);font-style:normal}
+.cardlib-body{flex:1;min-width:0;min-height:0;padding:0 16px 8px;overflow-y:auto;display:block}.card-main{width:100%;min-height:0}.cc-list{display:block}.cc-section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:0 0 14px}.cc-group-header{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:3px 2px 1px;min-width:0}.ccg-name{font-size:13px;font-weight:700;letter-spacing:.4px;color:var(--theme-text-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ccg-count{font-size:10px;color:var(--theme-muted)}.ccg-rule{flex:1;height:1px;background:var(--theme-border-soft)}.cc-item{position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:8px;min-width:0;background:var(--theme-surface);border:1px solid rgba(var(--theme-overlay-rgb),.055);border-radius:16px;padding:14px 13px 10px;box-shadow:0 1px 2px rgba(var(--theme-overlay-rgb),.05),0 6px 18px rgba(var(--theme-overlay-rgb),.04)}.cc-item:active{transform:scale(.985)}.cc-ico{display:none}.cc-txt{width:100%;min-width:0;display:flex;flex-direction:column;gap:6px}.cc-copy{margin:0;width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;color:var(--theme-text-strong);font-size:13px;line-height:1.62;font-weight:500;word-break:break-word;white-space:normal}.cc-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;color:var(--theme-muted);font-size:9px}.cc-type{padding:2px 6px;border-radius:999px;background:var(--theme-soft)}.cc-actions{display:flex;align-items:center;gap:5px;width:100%;margin-top:auto}.cc-actions select{flex:1;min-width:0;max-width:120px;padding:3px 6px;border:1px solid var(--theme-border-soft);border-radius:7px;background:var(--theme-soft);color:var(--theme-muted);font-size:8.5px}.cc-actions .cc-delete{width:24px;height:24px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--theme-muted);font-size:16px}.cc-card-actions button{padding:3px 7px;border:0;border-radius:7px;background:var(--theme-soft);color:var(--theme-primary);font-size:8px;font-weight:750}.cc-edit-copy input{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid var(--theme-border-soft);border-radius:9px;background:var(--theme-surface);color:var(--theme-text);font:inherit;font-size:10px}
+.card-composer{grid-column:1/-1;margin:4px 0 12px;border:1px solid var(--theme-border-soft);border-radius:14px;background:var(--theme-surface);padding:10px}
+.system-category-strip{flex:none;padding:10px 16px 0;overflow-x:auto;display:flex;gap:7px;scrollbar-width:none}.system-category{flex:none;padding:7px 12px;border:1px solid var(--theme-border-soft);border-radius:999px;background:var(--theme-soft);color:var(--theme-muted);font-size:10px}.system-category.active{background:var(--theme-surface);color:var(--theme-text-strong);font-weight:600}.system-toolbar{display:flex;gap:6px;padding:8px 16px 0;flex-wrap:wrap}.system-toolbar .toolbar-button{min-height:32px;padding:0 10px;border-radius:999px;background:var(--theme-soft);color:var(--theme-muted);font-size:9px}.system-toolbar .card-search{display:none}.group-strip.system{padding:8px 16px 0}
+@media(max-width:380px){.cardlib-yanxu-head .g-hi{font-size:27px}.cc-section{gap:8px}.cc-item{padding:12px 10px 9px}.cc-copy{font-size:12px}}/* 言序字卡卡片本体 */
+.cc-section .card-item{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:8px;position:relative;min-width:0;background:var(--theme-surface);border-radius:16px;padding:14px 13px 10px;box-shadow:0 1px 2px rgba(var(--theme-overlay-rgb),.05),0 6px 18px rgba(var(--theme-overlay-rgb),.04);transition:transform .22s ease}
+.cc-section .card-item:active{transform:scale(.98);transition-duration:.12s}
+.cc-section .card-main{width:100%;display:flex;flex-direction:column;gap:6px;flex:1;min-width:0}
+.cc-section .card-text{font-size:13px;line-height:1.62;font-weight:500;width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;text-overflow:ellipsis;white-space:normal;word-break:break-word;color:var(--theme-text-strong)}
+.cc-section .card-foot{display:flex;align-items:center;gap:6px;width:100%;margin-top:2px}
+.cc-section .card-grp{font-size:9px;color:var(--theme-muted);letter-spacing:.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto}
+.cc-section .card-actions{display:flex;align-items:center;gap:2px;flex:none;margin-left:auto}
+.cc-section .card-edit,.cc-section .card-delete,.cc-section .card-volume,.cc-section .card-off{width:24px;height:24px;padding:0;border:0;border-radius:8px;display:grid;place-items:center;color:color-mix(in srgb,var(--theme-text-strong) 42%,transparent);background:transparent;position:relative;cursor:pointer}
+.cc-section .card-edit svg,.cc-section .card-delete svg,.cc-section .card-volume svg,.cc-section .card-off svg{width:13.5px;height:13.5px;display:block}
+.cc-section .card-edit::after,.cc-section .card-delete::after,.cc-section .card-volume::after,.cc-section .card-off::after{content:"";position:absolute;inset:-7px}
+.cc-section .card-edit:active,.cc-section .card-delete:active,.cc-section .card-volume:active,.cc-section .card-off:active{background:rgba(var(--theme-overlay-rgb),.06);color:var(--theme-primary)}
+.cc-section .card-item.off .card-text{color:color-mix(in srgb,var(--theme-text-strong) 42%,transparent)}
+.cc-section .card-off-tag{font-style:normal;font-size:9px;color:var(--theme-muted);border:1px solid rgba(var(--theme-overlay-rgb),.16);border-radius:5px;padding:1px 6px;align-self:flex-start;letter-spacing:.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 分组按钮保留争渡原版 */
+.cards-group-tabs .group-chip{min-height:32px;padding:5px 10px;border:1px solid var(--theme-border-soft);border-radius:999px;background:var(--theme-soft);color:var(--theme-text);display:inline-flex;align-items:center;gap:7px;font-size:9.5px;font-weight:750;white-space:nowrap}
+.cards-group-tabs .group-chip small{color:var(--theme-muted);font-size:8.5px;opacity:1}
+.cards-group-tabs .group-chip.active{border-color:var(--theme-primary);background:var(--theme-primary);color:var(--theme-inverse);font-weight:750;box-shadow:none}
+.cards-group-tabs .group-chip.active small{color:inherit;opacity:.8}
+.cards-group-tabs .group-chip.locked:not(.active){border-style:dashed;color:var(--theme-muted);background:var(--theme-soft)}
+.cards-group-tabs .group-chip.add{border-style:dashed;background:transparent;color:var(--theme-primary);padding:5px 10px}
+/* 独立编辑弹窗 */
+.card-editor-layer{position:absolute;inset:0;z-index:60;display:grid;place-items:center;padding:18px;background:rgba(var(--theme-overlay-rgb),.34);backdrop-filter:blur(7px)}
+.card-editor-dialog{width:min(390px,100%);display:flex;flex-direction:column;gap:12px;padding:16px;border:1px solid var(--theme-border);border-radius:18px;background:var(--theme-surface);box-shadow:0 18px 50px rgba(var(--theme-overlay-rgb),.24)}
+.card-editor-dialog header{display:flex;align-items:center;justify-content:space-between}.card-editor-dialog header strong{color:var(--theme-text-strong);font-size:15px}.card-editor-dialog header button{width:30px;height:30px;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;color:var(--theme-muted);font-size:18px}
+.card-editor-dialog textarea{width:100%;min-height:130px;box-sizing:border-box;padding:11px 12px;border:1px solid var(--theme-border-soft);border-radius:12px;background:var(--theme-soft);color:var(--theme-text-strong);font:inherit;font-size:12px;line-height:1.7;resize:vertical;outline:none}.card-editor-dialog textarea:focus{border-color:var(--theme-primary)}
+.card-editor-group{display:flex;flex-direction:column;gap:6px;color:var(--theme-muted);font-size:10px}.card-editor-group select{width:100%;height:38px;padding:0 10px;border:1px solid var(--theme-border-soft);border-radius:10px;background:var(--theme-soft);color:var(--theme-text-strong);font-family:inherit;font-size:11px}
+.card-editor-dialog footer{display:flex;justify-content:flex-end;gap:8px;padding-top:2px}.card-editor-dialog footer button{min-width:70px;padding:8px 13px;border:1px solid var(--theme-border-soft);border-radius:10px;background:var(--theme-soft);color:var(--theme-text);font-size:11px;font-weight:700}.card-editor-dialog footer button.primary{border-color:var(--theme-primary);background:var(--theme-primary);color:var(--theme-inverse)}
+</style>

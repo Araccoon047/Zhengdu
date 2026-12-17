@@ -7,7 +7,6 @@ import {
   clearAllMessages,
   contactById,
   contactDisplayName,
-  primaryContact,
   notificationPermission,
   notificationSupported,
   requestNotificationPermission,
@@ -18,6 +17,7 @@ import { cropImage } from '../image-crop'
 import { imageFileToOriginalDataUrl } from '../image-utils'
 import { avatarFrameStyle, resolveAvatarFrameSkinCss } from '../avatar-frame-style'
 import { STATUS_BUBBLE_SKIN_OPTIONS, transferCardSkinOptions } from '../theme/card-skins'
+import { TOAST_SKIN_OPTIONS } from '../theme/toast-skins'
 import LineGlyph from '../components/LineGlyph.vue'
 import LaunchSplash from '../components/LaunchSplash.vue'
 import { CHAT_TOOL_CATALOG, createDefaultChatToolSettings } from '../chat-tools'
@@ -27,7 +27,6 @@ import { APP_ICON_THEMES, appIconSrc } from '../app-icons'
 import { SPLASH_OPTIONS, defaultSplashConfig, splashPresetById } from '../splash'
 import { HOME_APP_ITEMS } from '../home-apps'
 import { isNativeApp, nativeAppVersion, requestIgnoreBatteryOptimizations, requestNativePermissions } from '../native-bridge'
-import { AI_PROVIDERS, isAiConfigured, requestAiInterpretation } from '../ai'
 import {
   EXPORT_CATEGORIES,
   availableImportCategories,
@@ -46,7 +45,12 @@ const appIconItems = HOME_APP_ITEMS
 const anniversaryPresets = ['我们在一起已经', '遇见你', '爱上你已经']
 const FONT_OPTIONS = [
   { id: 'default', name: '默认字体', description: '随和黑体，全站默认' },
+  { id: 'lixia', name: '立夏黑体', description: 'SumrSans · 清秀黑体' },
   { id: 'pixel', name: '缝合怪像素字体', description: '12px 像素风，复古游戏感' },
+  { id: 'insomnia', name: '不寐仿宋', description: 'Insomnia FangSong · 仿宋书卷感' },
+  { id: 'bulin', name: '步林快写楷', description: '手写楷书，轻快自然' },
+  { id: 'zhaohua', name: '朝华打字机', description: '打字机与手写感结合' },
+  { id: 'lemi', name: '乐米小熊日记体', description: '圆润可爱的日记手写体' },
   { id: 'custom', name: '自定义字体链接', description: '粘贴 WOFF、WOFF2、TTF 或 OTF 地址' },
 ]
 const fontPresetName = ref('')
@@ -114,20 +118,10 @@ const frameScale = computed({
   get: () => Number(getFrameTargetValue('avatarFrameScale')) || 1,
   set: (value) => setFrameTargetValue('avatarFrameScale', Math.round(Math.max(0.5, Math.min(2, Number(value) || 1)) * 100) / 100),
 })
-const aiTesting = ref(false)
-const aiTestResult = ref('')
-const aiTestError = ref('')
 const settingsSections = [
-  { id: 'anniversary', label: '纪念日组件', hint: '标题、日期、头像和背景' },
-  { id: 'time', label: '时差组件', hint: '自定义时差卡片比例' },
-  { id: 'linkStatus', label: '连接状态组件', hint: '自定义链接状态卡片比例' },
-  { id: 'taToday', label: 'TA想对你说组件', hint: '从字卡库抽取每日留言' },
   { id: 'homeBackground', label: '主页背景', hint: '主页壁纸与不透明度' },
-  { id: 'photoCarousel', label: '照片轮播组件', hint: '轮播速度、组件高度和照片大小' },
-  { id: 'momentsBackground', label: '朋友圈背景图', hint: '我的与联系人分别设置' },
   { id: 'autoChat', label: 'TA的回复', hint: '回复、主动消息与概率' },
   { id: 'chatTools', label: '聊天工具', hint: '工具开关与默认参数' },
-  { id: 'ai', label: 'AI接入', hint: '配置智能体 API 与解读用途' },
   { id: 'featureHub', label: '功能大全', hint: '按分类查找聊天与全部功能' },
   { id: 'notifications', label: '通知', hint: '站内与浏览器通知' },
   { id: 'viewMode', label: '查看模式', hint: '切换手机与网站视图' },
@@ -140,7 +134,6 @@ const settingsSections = [
 const AUTO_TABS = [
   { id: 'chat', label: '聊天' },
   { id: 'group', label: '群聊' },
-  { id: 'mailbox', label: '信箱' },
   { id: 'moments', label: '朋友圈' },
   { id: 'other', label: '其他' },
 ]
@@ -156,15 +149,16 @@ const CHAT_TOOL_SETTINGS_TABS = [
   { id: 'params', label: '参数与说明' },
 ]
 const activeChatToolSettingsTab = ref('switches')
+const CHAT_TOOL_SETTINGS_CATALOG = CHAT_TOOL_CATALOG.filter((tool) => !['voiceCall', 'videoCall', 'search'].includes(tool.id))
 const CHAT_TOOL_CATEGORY_ORDER = ['消息与媒体', '辅助工具']
 const chatToolSettingsGroups = CHAT_TOOL_CATEGORY_ORDER
   .map((label) => ({
     label,
-    tools: CHAT_TOOL_CATALOG.filter((tool) => tool.category === label),
+    tools: CHAT_TOOL_SETTINGS_CATALOG.filter((tool) => tool.category === label),
   }))
   .filter((group) => group.tools.length)
 const chatToolEnabledCount = computed(
-  () => CHAT_TOOL_CATALOG.filter((tool) => settings.chatTools.enabled[tool.id] !== false).length
+  () => CHAT_TOOL_SETTINGS_CATALOG.filter((tool) => settings.chatTools.enabled[tool.id] !== false).length
 )
 const selectedAutoContactId = ref(chatState.contacts[0]?.id || '')
 
@@ -220,6 +214,7 @@ const selectedPresetAvatarFrameSkin = computed({
 })
 const customMoodInput = ref('')
 const transferSkinChoices = computed(() => transferCardSkinOptions(SITE_THEMES))
+const toastSkinLabel = computed(() => TOAST_SKIN_OPTIONS.find((skin) => skin.id === settings.toastSkin)?.name || '默认')
 const customBubbleName = ref('')
 const customBubbleCss = ref('')
 const customFrameName = ref('')
@@ -385,74 +380,6 @@ function saveIconThemeSettings() {
   clearTimeout(saveNoticeTimer)
   saveNoticeTimer = setTimeout(() => (saveNotice.value = ''), 1800)
 }
-const momentsCoverTarget = ref('me')
-const momentsCoverContact = computed(() =>
-  chatState.contacts.find((contact) => contact.id === momentsCoverTarget.value) || null
-)
-const momentsCoverTargetLabel = computed(() =>
-  momentsCoverTarget.value === 'me'
-    ? '我的'
-    : momentsCoverContact.value
-      ? contactDisplayName(momentsCoverContact.value)
-      : '联系人'
-)
-const activeMomentsCover = computed(() =>
-  momentsCoverTarget.value === 'me'
-    ? settings.momentsBackground || ''
-    : momentsCoverContact.value?.momentsCover || ''
-)
-const momentsCoverPreviewStyle = computed(() => {
-  const cover = activeMomentsCover.value
-  return cover
-    ? { backgroundImage: `url("${cover.replace(/"/g, '%22')}")` }
-    : null
-})
-
-function setMomentsCoverValue(value) {
-  if (momentsCoverTarget.value === 'me') {
-    settings.momentsBackground = value
-    settings.momentsBackgroundOpacity = 100
-    return
-  }
-  if (momentsCoverContact.value) {
-    updateContact(momentsCoverContact.value.id, {
-      momentsCover: value,
-      momentsCoverOpacity: 100,
-    })
-  }
-}
-
-async function pickMomentsCover(event) {
-  const file = event.target.files?.[0]
-  event.target.value = ''
-  if (!file) return
-  imageError.value = ''
-  try {
-    const result = await cropImage(file, {
-      title: `裁剪${momentsCoverTargetLabel.value}的朋友圈背景图`,
-      aspectRatio: 16 / 9,
-      lockAspect: true,
-      shape: 'rect',
-      maxSide: 1600,
-      quality: 0.84,
-    })
-    if (result) setMomentsCoverValue(result)
-  } catch (e) {
-    imageError.value = e.message || '图片处理失败'
-  }
-}
-
-function clearMomentsCover() {
-  setMomentsCoverValue('')
-}
-
-function saveMomentsCoverSettings() {
-  saveSettingsNow()
-  saveChatDataNow()
-  saveNotice.value = '已保存并立即生效'
-  clearTimeout(saveNoticeTimer)
-  saveNoticeTimer = setTimeout(() => (saveNotice.value = ''), 1800)
-}
 function restoreSplashDefaults() {
   const id = settings.splashPreset
   if (!id || id === 'none') return
@@ -567,40 +494,6 @@ function showChatToolNotice(message) {
   saveNotice.value = message
   clearTimeout(saveNoticeTimer)
   saveNoticeTimer = setTimeout(() => (saveNotice.value = ''), 2200)
-}
-function applyAiProviderPreset() {
-  const provider = AI_PROVIDERS.find((item) => item.id === settings.ai.provider)
-  if (!provider) return
-  if (provider.endpoint) settings.ai.endpoint = provider.endpoint
-  if (provider.model) settings.ai.model = provider.model
-}
-function saveAiSettings() {
-  saveSettingsNow()
-  saveNotice.value = 'AI 接入设置已保存'
-  clearTimeout(saveNoticeTimer)
-  saveNoticeTimer = setTimeout(() => (saveNotice.value = ''), 1800)
-}
-async function testAiConnection() {
-  aiTestResult.value = ''
-  aiTestError.value = ''
-  if (!isAiConfigured(settings.ai)) {
-    aiTestError.value = '请先启用 AI，并填写接口地址、模型和 API Key。'
-    return
-  }
-  aiTesting.value = true
-  try {
-    const contact = primaryContact()
-    aiTestResult.value = await requestAiInterpretation(settings.ai, {
-      characterName: contactDisplayName(contact),
-      backstory: contact?.backstory || '',
-      contentType: '连接测试',
-      content: '请用角色口吻简短地打一次招呼，证明解读接口已经连通。',
-    })
-  } catch (error) {
-    aiTestError.value = error.message || 'AI 连接测试失败'
-  } finally {
-    aiTesting.value = false
-  }
 }
 function saveChatToolSettings() {
   saveSettingsNow()
@@ -777,7 +670,7 @@ async function pickImage(event, key, maxSide, aspectRatio = 16 / 9) {
   imageError.value = ''
   try {
     const result = await cropImage(file, {
-      title: key === 'momentsBackground' ? '裁剪朋友圈背景图' : '裁剪背景图',
+      title: '裁剪背景图',
       aspectRatio,
       lockAspect: true,
       shape: 'rect',
@@ -941,7 +834,7 @@ async function handleExport() {
   try {
     const result = await exportBackup(exportCategories.value)
     exportNotice.value = result.savedNatively
-      ? '已保存到手机下载目录：' + result.filename + '（' + formatBytes(result.bytes) + '）'
+      ? '已打开系统文件保存窗口：' + result.filename + '（' + formatBytes(result.bytes) + '）。请选择保存位置完成保存。'
       : '已导出 ' + result.filename + '（' + formatBytes(result.bytes) + '）'
   } catch (e) {
     exportNotice.value = e.message || '导出失败'
@@ -1109,237 +1002,6 @@ onMounted(() => {
         <strong>{{ activeSectionTitle }}</strong>
         <span></span>
       </header>
-    <details v-show="activeSection === 'anniversary'" :open="activeSection === 'anniversary'" class="echoes-character-card setting-group settings-subpage">
-      <summary>
-        <span class="label">纪念日</span>
-        <span class="arrow">›</span>
-      </summary>
-      <div class="group-body">
-        <label class="field">
-          <span>预设文案</span>
-          <select
-            class="input"
-            :value="anniversaryPresets.includes(settings.anniversaryTitle) ? settings.anniversaryTitle : 'custom'"
-            @change="applyAnniversaryPreset"
-          >
-            <option v-for="preset in anniversaryPresets" :key="preset" :value="preset">{{ preset }}</option>
-            <option value="custom">自定义</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>标题文字</span>
-          <input v-model="settings.anniversaryTitle" class="input" type="text" maxlength="30" />
-        </label>
-        <label class="field">
-          <span>卡片比例</span>
-          <input
-            v-model="settings.anniversaryCardSize"
-            class="input"
-            type="text"
-            placeholder="4x2"
-            @change="normalizeCardRatio('anniversaryCardSize', '4x2')"
-          />
-        </label>
-        <label class="field">
-          <span>卡片颜色</span>
-          <input v-model="settings.anniversaryCardColor" class="input color-input" type="color" />
-        </label>
-        <label class="field">
-          <span>卡片文字颜色</span>
-          <input v-model="settings.anniversaryCardTextColor" class="input color-input" type="color" />
-        </label>
-        <div class="auto-chat-hint">格式为“宽x高”：宽度 1～4 个 APP，高度 1～8 个 APP。</div>
-        <label class="field">
-          <span>文字颜色</span>
-          <input v-model="settings.anniversaryTextColor" class="input color-input" type="color" />
-        </label>
-        <label class="field">
-          <span>天数颜色</span>
-          <input v-model="settings.anniversaryCountColor" class="input color-input" type="color" />
-        </label>
-        <label class="field">
-          <span>日期</span>
-          <input v-model="settings.anniversaryDate" class="input" type="date" />
-        </label>
-        <label class="field">
-          <span>计算方式</span>
-          <select v-model="settings.anniversaryMode" class="input">
-            <option value="since">从那天到今天</option>
-            <option value="until">从今天开始倒数</option>
-          </select>
-        </label>
-        <div class="anniversary-avatar-settings">
-          <div class="anniversary-avatar-item">
-            <span class="anniversary-avatar-preview">
-              <img v-if="settings.anniversaryAvatarA" :src="settings.anniversaryAvatarA" alt="" />
-              <span v-else>一</span>
-            </span>
-            <span class="anniversary-avatar-copy">
-              <strong>头像一</strong>
-              <small>从设置上传，主页不再显示选择文件</small>
-            </span>
-            <label class="file-button">
-              上传
-              <input type="file" accept="image/*" @change="pickAnniversaryAvatar($event, 'anniversaryAvatarA')" />
-            </label>
-            <button v-if="settings.anniversaryAvatarA" class="small-button" type="button" @click="settings.anniversaryAvatarA = ''">清除</button>
-          </div>
-          <div class="anniversary-avatar-item">
-            <span class="anniversary-avatar-preview">
-              <img v-if="settings.anniversaryAvatarB" :src="settings.anniversaryAvatarB" alt="" />
-              <span v-else>二</span>
-            </span>
-            <span class="anniversary-avatar-copy">
-              <strong>头像二</strong>
-              <small>与【我的】个人信息头像同步</small>
-            </span>
-            <label class="file-button">
-              上传
-              <input type="file" accept="image/*" @change="pickAnniversaryAvatar($event, 'anniversaryAvatarB')" />
-            </label>
-            <button v-if="settings.anniversaryAvatarB" class="small-button" type="button" @click="settings.anniversaryAvatarB = ''">清除</button>
-          </div>
-        </div>
-        <label class="switch-row">
-          <span>显示头像框</span>
-          <input v-model="settings.anniversaryShowAvatarFrames" type="checkbox" />
-        </label>
-        <p class="frame-preset-hint">关闭后，纪念日卡片的两个头像仍会显示，但不显示用户或联系人头像框。</p>
-        <label class="field">
-          <span>背景图片</span>
-          <input v-model="settings.anniversaryBackground" class="input" type="text" placeholder="图片链接" />
-        </label>
-        <div class="image-actions">
-          <label class="file-button">
-            选择纪念日背景
-            <input type="file" accept="image/*" @change="pickImage($event, 'anniversaryBackground', 1600, anniversaryBackgroundAspect())" />
-          </label>
-          <button v-if="settings.anniversaryBackground" class="small-button" type="button" @click="clearImage('anniversaryBackground')">清除</button>
-        </div>
-        <div v-if="settings.anniversaryBackground" class="background-preview" :style="bgStyle(settings.anniversaryBackground, settings.anniversaryBackgroundOpacity)"></div>
-        <label v-if="settings.anniversaryBackground" class="opacity-row">
-          <span>背景不透明度</span>
-          <input v-model.number="settings.anniversaryBackgroundOpacity" type="range" min="0" max="100" />
-          <strong>{{ settings.anniversaryBackgroundOpacity }}%</strong>
-        </label>
-        <div class="save-settings-row">
-          <button class="save-settings-button" type="button" @click="saveAnniversarySettings">
-            保存并立即生效
-          </button>
-          <span v-if="saveNotice" class="save-settings-notice">{{ saveNotice }}</span>
-        </div>
-      </div>
-    </details>
-
-    <details v-show="activeSection === 'time'" :open="activeSection === 'time'" class="echoes-character-card setting-group settings-subpage">
-      <summary>
-        <span class="label">时差</span>
-        <span class="arrow">›</span>
-      </summary>
-      <div class="group-body">
-        <label class="field">
-          <span>卡片比例</span>
-          <input
-            v-model="settings.timeCardSize"
-            class="input"
-            type="text"
-            placeholder="2x1"
-            @change="normalizeCardRatio('timeCardSize', '2x1')"
-          />
-        </label>
-        <label class="field">
-          <span>卡片颜色</span>
-          <input v-model="settings.timeCardColor" class="input color-input" type="color" />
-        </label>
-        <label class="field">
-          <span>卡片文字颜色</span>
-          <input v-model="settings.timeCardTextColor" class="input color-input" type="color" />
-        </label>
-        <div class="auto-chat-hint">格式为“宽x高”：数字 1 表示 1 个 APP 的宽度，数字 2 表示 2 个 APP 的高度。</div>
-        <div class="save-settings-row">
-          <button class="save-settings-button" type="button" @click="saveCardLayoutSettings">
-            保存并立即生效
-          </button>
-          <span v-if="saveNotice" class="save-settings-notice">{{ saveNotice }}</span>
-        </div>
-      </div>
-    </details>
-
-    <details v-show="activeSection === 'linkStatus'" :open="activeSection === 'linkStatus'" class="echoes-character-card setting-group settings-subpage">
-      <summary>
-        <span class="label">连接状态</span>
-        <span class="arrow">›</span>
-      </summary>
-      <div class="group-body">
-        <label class="field">
-          <span>卡片比例</span>
-          <input
-            v-model="settings.linkStatusCardSize"
-            class="input"
-            type="text"
-            placeholder="2x1"
-            @change="normalizeCardRatio('linkStatusCardSize', '2x1')"
-          />
-        </label>
-        <label class="field">
-          <span>卡片颜色</span>
-          <input v-model="settings.linkStatusCardColor" class="input color-input" type="color" />
-        </label>
-        <label class="field">
-          <span>卡片文字颜色</span>
-          <input v-model="settings.linkStatusCardTextColor" class="input color-input" type="color" />
-        </label>
-        <div class="auto-chat-hint">格式为“宽x高”：数字 1 表示 1 个 APP 的宽度，数字 2 表示 2 个 APP 的高度。</div>
-        <div class="save-settings-row">
-          <button class="save-settings-button" type="button" @click="saveCardLayoutSettings">
-            保存并立即生效
-          </button>
-          <span v-if="saveNotice" class="save-settings-notice">{{ saveNotice }}</span>
-        </div>
-      </div>
-    </details>
-    <details v-show="activeSection === 'taToday'" :open="activeSection === 'taToday'" class="echoes-character-card setting-group settings-subpage">
-      <summary>
-        <span class="label">TA 想对你说</span>
-        <span class="arrow">›</span>
-      </summary>
-      <div class="group-body">
-        <label class="field">
-          <span>卡片比例</span>
-          <input
-            v-model="settings.taTodayCardSize"
-            class="input"
-            type="text"
-            placeholder="2x2"
-            @change="normalizeCardRatio('taTodayCardSize', '2x2')"
-          />
-        </label>
-        <label class="field">
-          <span>卡片颜色</span>
-          <input v-model="settings.taTodayCardColor" class="input color-input" type="color" />
-        </label>
-        <label class="field">
-          <span>卡片文字颜色</span>
-          <input v-model="settings.taTodayCardTextColor" class="input color-input" type="color" />
-        </label>
-        <div class="auto-chat-hint">格式为“宽x高”：数字 1 表示 1 个 APP 的宽度，数字 2 表示 2 个 APP 的高度。</div>
-        <label class="field">
-          <span>最少字卡数</span>
-          <input v-model.number="settings.taTodayCardMin" class="input" type="number" min="1" max="3" />
-        </label>
-        <label class="field">
-          <span>最多字卡数</span>
-          <input v-model.number="settings.taTodayCardMax" class="input" type="number" min="1" max="3" />
-        </label>
-        <div class="auto-chat-hint">每天必定出现留言，并在 0 点自动刷新。系统预设字卡和自定义字卡会合并后等概率完全随机抽取，不再使用额外概率。</div>
-        <div class="save-settings-row">
-          <button class="save-settings-button" type="button" @click="saveCardLayoutSettings">
-            保存并立即生效
-          </button>
-          <span v-if="saveNotice" class="save-settings-notice">{{ saveNotice }}</span>
-        </div>
-      </div>
-    </details>
 
     <details v-show="activeSection === 'homeBackground'" :open="activeSection === 'homeBackground'" class="echoes-character-card setting-group settings-subpage">
       <summary>
@@ -1367,95 +1029,7 @@ onMounted(() => {
       </div>
     </details>
 
-    <details v-show="activeSection === 'photoCarousel'" :open="activeSection === 'photoCarousel'" class="echoes-character-card setting-group settings-subpage">
-      <summary>
-        <span class="label">照片轮播组件</span>
-        <span class="arrow">›</span>
-      </summary>
-      <div class="group-body">
-        <section class="echoes-character-card auto-chat-section carousel-settings-card">
-          <div class="auto-chat-title">轮播速度</div>
-          <div class="opacity-row">
-            <span>切换间隔</span>
-            <input v-model.number="settings.photoCarouselSpeed" type="range" min="1" max="20" step="0.5" />
-            <strong>{{ settings.photoCarouselSpeed }} 秒</strong>
-          </div>
-          <div class="auto-chat-hint">数值越小，照片自动滚动的速度越快。默认 4.5 秒。</div>
-        </section>
-
-        <section class="echoes-character-card auto-chat-section carousel-settings-card">
-          <div class="auto-chat-title">组件高度</div>
-          <div class="carousel-height-options">
-            <button
-              v-for="height in 4"
-              :key="height"
-              type="button"
-              :class="{ active: Number(settings.photoCarouselHeight) === height }"
-              @click="settings.photoCarouselHeight = height"
-            >
-              {{ height }} 格高
-            </button>
-          </div>
-          <div class="auto-chat-hint">按主页 APP 网格计算，组件宽度固定为 4 格。默认 2 格高。</div>
-        </section>
-
-        <section class="echoes-character-card auto-chat-section carousel-settings-card">
-          <div class="auto-chat-title">照片大小</div>
-          <div class="opacity-row">
-            <span>照片尺寸</span>
-            <input v-model.number="settings.photoCarouselPhotoSize" type="range" min="35" max="90" step="1" />
-            <strong>{{ settings.photoCarouselPhotoSize }}%</strong>
-          </div>
-          <div class="auto-chat-hint">控制轮播中主照片的显示大小，两侧照片会按比例缩小并淡出。</div>
-        </section>
-
-        <div class="auto-chat-hint">轮播内容来自「相册 → 轮播合集」。没有加入轮播合集的照片不会出现在桌面组件里。</div>
-      </div>
-    </details>
-
-    <details v-show="activeSection === 'momentsBackground'" :open="activeSection === 'momentsBackground'" class="echoes-character-card setting-group settings-subpage">
-      <summary>
-        <span class="label">朋友圈背景图</span>
-        <span class="arrow">›</span>
-      </summary>
-      <div class="group-body">
-        <label class="field">
-          <span>编辑对象</span>
-          <select v-model="momentsCoverTarget" class="input">
-            <option value="me">我的朋友圈背景</option>
-            <option v-for="contact in chatState.contacts" :key="contact.id" :value="contact.id">
-              {{ contactDisplayName(contact) }}的朋友圈背景
-            </option>
-          </select>
-        </label>
-        <label class="field">
-          <span>背景图片</span>
-          <input
-            :value="activeMomentsCover"
-            class="input"
-            type="text"
-            placeholder="图片链接"
-            @input="setMomentsCoverValue($event.target.value)"
-          />
-        </label>
-        <div class="image-actions">
-          <label class="file-button">
-            选择朋友圈图片
-            <input type="file" accept="image/*" @change="pickMomentsCover" />
-          </label>
-          <button v-if="activeMomentsCover" class="small-button" type="button" @click="clearMomentsCover">清除</button>
-        </div>
-        <div v-if="activeMomentsCover" class="background-preview moments-cover-preview" :style="momentsCoverPreviewStyle"></div>
-        <div class="auto-chat-hint">当前编辑：{{ momentsCoverTargetLabel }}。裁剪区域固定为朋友圈 16:9 背景比例，不透明度固定为 100%。</div>
-        <div v-if="imageError" class="error-line">{{ imageError }}</div>
-        <div class="save-settings-row">
-          <button class="save-settings-button" type="button" @click="saveMomentsCoverSettings">
-            保存并立即生效
-          </button>
-          <span v-if="saveNotice" class="save-settings-notice">{{ saveNotice }}</span>
-        </div>
-      </div>
-    </details>    <details v-show="activeSection === 'autoChat'" :open="activeSection === 'autoChat'" class="echoes-character-card setting-group settings-subpage">
+    <details v-show="activeSection === 'autoChat'" :open="activeSection === 'autoChat'" class="echoes-character-card setting-group settings-subpage">
       <summary>
         <span class="label">TA的回复</span>
         <span class="arrow">›</span>
@@ -1695,6 +1269,19 @@ onMounted(() => {
         </section>
 
         <section v-show="activeAutoChatTab === 'cards'" class="auto-chat-section">
+          <div class="auto-chat-title">对方撤回消息</div>
+          <div class="interval-grid probability-grid">
+            <ProbabilityField v-model="selectedAutoSettings.recallChance" v-model:random-value="selectedAutoSettings.recallChanceRandom" label="撤回概率（%）" />
+            <ProbabilityField v-model="selectedAutoSettings.recallResendChance" v-model:random-value="selectedAutoSettings.recallResendChanceRandom" label="撤回后补发概率（%）" />
+            <div class="metric-preview">
+              <span>消息发出后判定</span>
+              <strong>{{ selectedAutoSettings.recallChance }}%</strong>
+            </div>
+          </div>
+          <div class="auto-chat-hint">联系人消息会在约 1.5～3.5 秒后按撤回概率变成可“查看”的撤回气泡；命中补发概率时，会再补发一张字卡。两项设为 0 均可关闭。</div>
+        </section>
+
+        <section v-show="activeAutoChatTab === 'cards'" class="auto-chat-section">
           <div class="auto-chat-title">系统预设与自定义字卡</div>
           <div class="interval-grid probability-grid"><ProbabilityField v-model="selectedAutoSettings.customCardChance" v-model:random-value="selectedAutoSettings.customCardChanceRandom" label="自定义字卡概率（%）" /><ProbabilityField v-model="selectedAutoSettings.systemCardChance" v-model:random-value="selectedAutoSettings.systemCardChanceRandom" label="系统预设字卡概率（%）" /></div>
           <div class="auto-chat-hint">命中时从系统预设“主字卡”分类抽卡；未命中时继续使用当前联系人的自定义字卡。</div>
@@ -1706,11 +1293,10 @@ onMounted(() => {
             <ProbabilityField v-model="selectedAutoSettings.proactiveMessageChance" v-model:random-value="selectedAutoSettings.proactiveMessageChanceRandom" label="主动消息（%）" />
             <ProbabilityField v-model="selectedAutoSettings.proactiveGiftChance" v-model:random-value="selectedAutoSettings.proactiveGiftChanceRandom" label="礼物（%）" />
             <ProbabilityField v-model="selectedAutoSettings.proactiveTransferChance" v-model:random-value="selectedAutoSettings.proactiveTransferChanceRandom" label="转账（%）" />
-            <ProbabilityField v-model="selectedAutoSettings.proactiveLocationChance" v-model:random-value="selectedAutoSettings.proactiveLocationChanceRandom" label="位置（%）" />
             <ProbabilityField v-model="selectedAutoSettings.proactiveNudgeChance" v-model:random-value="selectedAutoSettings.proactiveNudgeChanceRandom" label="拍一拍（%）" />
             <ProbabilityField v-model="selectedAutoSettings.proactiveCallChance" v-model:random-value="selectedAutoSettings.proactiveCallChanceRandom" label="电话（%）" />
           </div>
-          <div class="auto-chat-hint">到主动消息时间后，按这些概率决定本次主动行为；全部未命中时默认发送字卡。</div>
+          <div class="auto-chat-hint">到主动消息时间后，按这些概率决定本次主动行为；全部未命中时本次不发送，并重新排下一次。</div>
         </section>
 
         <section v-show="activeAutoChatTab === 'craft'" class="auto-chat-section">
@@ -1780,12 +1366,15 @@ onMounted(() => {
           </section>
           <section class="auto-chat-section">
             <div class="auto-chat-title">朋友圈行为 · 互动延迟</div>
-            <div class="interval-grid delay-grid"><label><span>点赞延迟</span><input v-model.number="selectedAutoSettings.momentsLikeDelay" type="number" min="0" /><select v-model="selectedAutoSettings.momentsLikeUnit"><option value="seconds">秒</option><option value="minutes">分钟</option><option value="hours">小时</option></select></label><label><span>评论延迟</span><input v-model.number="selectedAutoSettings.momentsCommentDelay" type="number" min="0" /><select v-model="selectedAutoSettings.momentsCommentUnit"><option value="seconds">秒</option><option value="minutes">分钟</option><option value="hours">小时</option></select></label></div>
+            <div class="interval-grid">
+              <label><span>点赞间隔（秒）</span><input v-model.number="selectedAutoSettings.momentsLikeDelayMinSec" type="number" min="1" max="3600" /><input v-model.number="selectedAutoSettings.momentsLikeDelayMaxSec" type="number" min="1" max="3600" /></label>
+              <label><span>评论间隔（秒）</span><input v-model.number="selectedAutoSettings.momentsCommentDelayMinSec" type="number" min="1" max="3600" /><input v-model.number="selectedAutoSettings.momentsCommentDelayMaxSec" type="number" min="1" max="3600" /></label>
+            </div>
           </section>
           <section class="auto-chat-section">
             <div class="auto-chat-title">朋友圈行为 · 回复与收藏</div>
             <label class="switch-row"><span>回复我对 TA 的评论</span><input v-model="selectedAutoSettings.momentsReplyMyComment" type="checkbox" /></label>
-            <div v-if="selectedAutoSettings.momentsReplyMyComment" class="interval-grid delay-grid"><label><span>回复延迟</span><input v-model.number="selectedAutoSettings.momentsReplyDelay" type="number" min="0" /><select v-model="selectedAutoSettings.momentsReplyUnit"><option value="seconds">秒</option><option value="minutes">分钟</option><option value="hours">小时</option></select></label></div>
+            <div v-if="selectedAutoSettings.momentsReplyMyComment" class="interval-grid"><label><span>回复间隔（秒）</span><input v-model.number="selectedAutoSettings.momentsReplyDelayMinSec" type="number" min="1" max="3600" /><input v-model.number="selectedAutoSettings.momentsReplyDelayMaxSec" type="number" min="1" max="3600" /></label></div>
             <label class="switch-row"><span>联系人收藏用户帖子</span><input v-model="selectedAutoSettings.momentsFavoriteEnabled" type="checkbox" /></label>
             <ProbabilityField v-if="selectedAutoSettings.momentsFavoriteEnabled" v-model="selectedAutoSettings.momentsFavoriteChance" v-model:random-value="selectedAutoSettings.momentsFavoriteRandom" label="收藏概率（%）" />
             <label class="switch-row"><span>随机收藏</span><input v-model="selectedAutoSettings.momentsFavoriteRandom" type="checkbox" /></label>
@@ -1833,67 +1422,6 @@ onMounted(() => {
               <input v-model="selectedAutoSettings.momentsDictionaryEnabled" type="checkbox" />
             </label>
             <div class="auto-chat-hint">只影响联系人发布的朋友圈正文和评论，不被其它词典开关同步。</div>
-          </section>
-        </div>
-
-        <div v-show="activeAutoTab === 'mailbox'" class="auto-chat-tab-panel">
-          <section class="auto-chat-section">
-            <div class="auto-chat-title">信件内容</div>
-            <div class="interval-grid">
-              <label><span>最少字卡条数</span><input v-model.number="selectedAutoSettings.letterCardMin" type="number" min="1" max="50" @change="clampSelectedRange('letterCardMin', 'letterCardMax', 'min', 1, 50)" /></label>
-              <label><span>最多字卡条数</span><input v-model.number="selectedAutoSettings.letterCardMax" type="number" min="1" max="50" @change="clampSelectedRange('letterCardMin', 'letterCardMax', 'max', 1, 50)" /></label>
-            </div>
-            <div class="auto-chat-hint">每封信从联系人字卡库中随机抽取该范围内的字卡，并使用“；”连接。</div>
-          </section>
-
-        <section class="auto-chat-section">
-          <div class="auto-chat-title">主动来信</div>
-          <label class="switch-row">
-            <span>开启主动来信</span>
-            <input v-model="settings.proactiveLettersEnabled" type="checkbox" />
-          </label>
-          <div class="interval-grid probability-grid">
-            <ProbabilityField v-model="selectedAutoSettings.letterWriteChance" v-model:random-value="selectedAutoSettings.letterWriteChanceRandom" label="主动写信概率（%）" />
-            <div class="metric-preview"><span>到达间隔后判定</span><strong>{{ selectedAutoSettings.letterWriteChance }}%</strong></div>
-          </div>
-          <div class="interval-grid">
-            <label>
-              <span>最短间隔（分钟）</span>
-              <input v-model.number="settings.letterMinInterval" type="number" min="1" max="1440" @change="clampAutoValue('letterMinInterval', 1, 1440, 120)" />
-            </label>
-            <label>
-              <span>最长间隔（分钟）</span>
-              <input v-model.number="settings.letterMaxInterval" type="number" min="1" max="1440" @change="clampAutoValue('letterMaxInterval', 1, 1440, 360)" />
-            </label>
-          </div>
-          <div class="auto-chat-hint">TA 主动给你寄信的时间间隔。</div>
-        </section>
-
-        <section class="auto-chat-section">
-          <div class="auto-chat-title">回信设置</div>
-          <div class="interval-grid probability-grid">
-            <ProbabilityField v-model="selectedAutoSettings.letterReplyChance" v-model:random-value="selectedAutoSettings.letterReplyChanceRandom" label="回信概率（%）" />
-            <div class="metric-preview"><span>收到你的信后判定</span><strong>{{ selectedAutoSettings.letterReplyChance }}%</strong></div>
-          </div>
-          <div class="interval-grid">
-            <label>
-              <span>最快回复（分钟）</span>
-              <input v-model.number="settings.letterReplyMin" type="number" min="1" max="1440" @change="clampAutoValue('letterReplyMin', 1, 1440, 1)" />
-            </label>
-            <label>
-              <span>最慢回复（分钟）</span>
-              <input v-model.number="settings.letterReplyMax" type="number" min="1" max="1440" @change="clampAutoValue('letterReplyMax', 1, 1440, 3)" />
-            </label>
-          </div>
-          <div class="auto-chat-hint">收到你的信后，TA 回复的时间范围。</div>
-        </section>
-          <section class="auto-chat-section">
-            <div class="auto-chat-title">词典拼字 · 信箱</div>
-            <label class="switch-row">
-              <span>信箱使用词典拼字</span>
-              <input v-model="selectedAutoSettings.letterDictionaryEnabled" type="checkbox" />
-            </label>
-            <div class="auto-chat-hint">只影响联系人主动来信和回信内容，与聊天词典开关互不联动。</div>
           </section>
         </div>
 
@@ -1976,7 +1504,7 @@ onMounted(() => {
         <div class="chat-tool-settings-head">
           <div>
             <strong>聊天工具栏</strong>
-            <span>已开启 {{ chatToolEnabledCount }} / {{ CHAT_TOOL_CATALOG.length }} 个工具</span>
+            <span>已开启 {{ chatToolEnabledCount }} / {{ CHAT_TOOL_SETTINGS_CATALOG.length }} 个工具</span>
           </div>
           <button class="small-button primary" type="button" @click="saveChatToolSettings">保存</button>
         </div>
@@ -2039,67 +1567,6 @@ onMounted(() => {
         </section>
       </div>
     </details>
-    <details v-show="activeSection === 'ai'" :open="activeSection === 'ai'" class="echoes-character-card setting-group settings-subpage">
-      <summary>
-        <span class="label">AI接入</span>
-        <span class="arrow">›</span>
-      </summary>
-      <div class="group-body">
-        <label class="switch-row">
-          <span>启用 AI 解读</span>
-          <input v-model="settings.ai.enabled" type="checkbox" />
-        </label>
-        <div class="auto-chat-hint">AI 只根据「我的 → TA 的相关 → 身世」中的角色背景，以角色口吻解读消息、信件或朋友圈；不会修改原文、字卡抽取概率或自动回复概率。</div>
-
-        <label class="field">
-          <span>智能体类型</span>
-          <select v-model="settings.ai.provider" class="input" @change="applyAiProviderPreset">
-            <option v-for="provider in AI_PROVIDERS" :key="provider.id" :value="provider.id">{{ provider.name }}</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>接口地址</span>
-          <input v-model="settings.ai.endpoint" class="input" type="url" placeholder="https://example.com/v1/chat/completions" />
-        </label>
-        <label class="field">
-          <span>模型名称</span>
-          <input v-model="settings.ai.model" class="input" type="text" placeholder="模型名称" />
-        </label>
-        <label class="field">
-          <span>API Key</span>
-          <input v-model="settings.ai.apiKey" class="input" type="password" autocomplete="off" placeholder="只保存在本机浏览器" />
-        </label>
-        <label class="field">
-          <span>认证方式</span>
-          <select v-model="settings.ai.authMode" class="input">
-            <option value="bearer">Authorization: Bearer</option>
-            <option value="api-key">api-key 请求头</option>
-          </select>
-        </label>
-        <div class="interval-grid">
-          <label><span>温度</span><input v-model.number="settings.ai.temperature" type="number" min="0" max="2" step="0.1" /></label>
-          <label><span>最大输出 Token</span><input v-model.number="settings.ai.maxTokens" type="number" min="50" max="4000" step="50" /></label>
-        </div>
-
-        <div class="auto-chat-title">使用位置</div>
-        <label class="switch-row"><span>聊天消息「解读」</span><input v-model="settings.ai.useChatInterpret" type="checkbox" /></label>
-        <label class="switch-row"><span>信箱信件「AI解读」</span><input v-model="settings.ai.useMailInterpret" type="checkbox" /></label>
-        <label class="switch-row"><span>朋友圈帖子「AI解读」</span><input v-model="settings.ai.useMomentsInterpret" type="checkbox" /></label>
-
-        <label class="field">
-          <span>补充角色口吻要求</span>
-          <textarea v-model="settings.ai.rolePrompt" class="input" rows="3" maxlength="1000" placeholder="可选，例如：语气温柔克制，句子简短"></textarea>
-        </label>
-        <div class="auto-chat-hint">接口需兼容 OpenAI Chat Completions 的 `messages` 请求格式。API Key 会随本地设置保存，请勿在公共设备上填写。</div>
-        <div class="chat-tool-action-row">
-          <button class="small-button" type="button" :disabled="aiTesting" @click="testAiConnection">{{ aiTesting ? '正在连接…' : '测试连接' }}</button>
-          <button class="small-button primary" type="button" @click="saveAiSettings">保存 AI 设置</button>
-        </div>
-        <div v-if="aiTestResult" class="status-line success">{{ aiTestResult }}</div>
-        <div v-if="aiTestError" class="error-line">{{ aiTestError }}</div>
-        <span v-if="saveNotice" class="save-settings-notice">{{ saveNotice }}</span>
-      </div>
-    </details>
     <details v-show="activeSection === 'notifications'" :open="activeSection === 'notifications'" class="echoes-character-card setting-group settings-subpage">
       <summary>
         <span class="label">通知</span>
@@ -2114,10 +1581,7 @@ onMounted(() => {
           <span>聊天通知</span>
           <input v-model="settings.chatNotifications" type="checkbox" :disabled="!settings.inAppNotifications" />
         </label>
-        <label class="switch-row" :class="{ disabled: !settings.inAppNotifications }">
-          <span>信箱通知</span>
-          <input v-model="settings.mailboxNotifications" type="checkbox" :disabled="!settings.inAppNotifications" />
-        </label>
+
         <label class="switch-row" :class="{ disabled: !settings.inAppNotifications }">
           <span>朋友圈通知</span>
           <input v-model="settings.momentsNotifications" type="checkbox" :disabled="!settings.inAppNotifications" />
@@ -2165,6 +1629,17 @@ onMounted(() => {
             </option>
           </select>
         </label>
+        <section class="app-icon-radius-setting">
+          <div class="app-icon-radius-head"><span>APP 图标圆角</span><strong>{{ settings.appIconRadius }}px</strong></div>
+          <input v-model.number="settings.appIconRadius" type="range" min="0" max="50" step="1" />
+          <div class="app-icon-radius-preview">
+            <span class="app-icon-radius-sample" :style="{ borderRadius: settings.appIconRadius + 'px' }">
+              <img v-if="appIconSrc(settings, 'music')" :src="appIconSrc(settings, 'music')" alt="" />
+              <LineGlyph v-else type="music" />
+            </span>
+            <span>拖动即时预览，主页全部 APP 图标同步生效。</span>
+          </div>
+        </section>
         <div v-if="selectedCustomIconTheme" class="custom-icon-theme-editor">
           <label class="field">
             <span>主题名称</span>
@@ -2498,133 +1973,23 @@ onMounted(() => {
             {{ settings.customFontUrl ? '字体链接会即时载入；Google Fonts 等 CSS 链接会自动识别字体名。若仍未显示，请填写 CSS 中的准确 font-family，并确认链接允许跨域。' : '请填写可直接访问的字体文件地址。' }}
           </p>
         </section>
-        <div class="theme-color-editor">
-          <label class="field">
-            <span>文字颜色</span>
-            <input v-model="settings.themeTextColor" class="input color-input" type="color" />
-          </label>
-          <label class="field">
-            <span>APP图标颜色</span>
-            <input v-model="settings.themeAppIconColor" class="input color-input" type="color" />
-          </label>
-          <label class="field">
-            <span>底部导航栏颜色</span>
-            <input v-model="settings.themeDockColor" class="input color-input" type="color" />
-          </label>
-          <div class="image-actions">
-            <button class="small-button" type="button" @click="settings.themeTextColor = ''">恢复文字颜色</button>
-            <button class="small-button" type="button" @click="settings.themeAppIconColor = ''">恢复图标颜色</button>
-            <button class="small-button" type="button" @click="settings.themeDockColor = ''">恢复导航颜色</button>
-          </div>
-          <div class="save-settings-row">
-            <button class="save-settings-button" type="button" @click="saveCardLayoutSettings">保存并立即生效</button>
-            <span v-if="saveNotice" class="save-settings-notice">{{ saveNotice }}</span>
-          </div>
-        </div>
-        <section class="skin-editor-section">
-          <div class="skin-section-head"><div><strong>气泡 CSS</strong><span>独立于网站主题，可自由搭配</span></div><button type="button" @click="saveSkinSettings">保存皮肤设置</button></div>
-          <div class="skin-choice-list">
-            <article v-for="skin in bubbleSkinChoices" :key="skin.id" class="skin-choice" :class="{ active: settings.chatBubbleSkin === skin.id }">
-              <label><input v-model="settings.chatBubbleSkin" type="radio" :value="skin.id" /><span><strong>{{ skin.name }}</strong><small>{{ skin.description || '' }}</small></span></label>
-              <button v-if="skin.id.startsWith('bubble-custom-')" type="button" class="skin-delete" @click="removeCustomBubbleSkin(skin.id)">删除</button>
-            </article>
-          </div>
-          <details class="skin-code-preview"><summary>查看当前气泡 CSS</summary><textarea readonly :value="selectedBubbleSkinCss || '（内置样式由皮肤模块提供）'"></textarea></details>
-          <div class="skin-create">
-            <input v-model="customBubbleName" type="text" maxlength="24" placeholder="新气泡皮肤名称" />
-            <textarea v-model="customBubbleCss" rows="5" placeholder="粘贴自定义气泡 CSS，例如 .echoes-bubble-user { ... }"></textarea>
-            <div class="auto-chat-hint">CSS 中的图片请使用 HTTPS 直链或 data:image。HTTP 图片在 APP 内会自动改走 HTTPS 图片代理；防盗链、登录校验或网页链接仍可能失败。</div>
-            <button type="button" @click="addCustomBubbleSkin">添加气泡皮肤</button>
-          </div>
-        </section>
-        <section class="skin-editor-section">
-          <div class="skin-section-head"><div><strong>头像框预设</strong><span>系统预设、上传图片预设与自定义 CSS 均可自由切换</span></div></div>
-          <div class="frame-target-switch avatar-preset-target">
-            <button type="button" :class="{ active: presetFrameTarget === 'user' }" @click="presetFrameTarget = 'user'">给用户戴</button>
-            <button type="button" :class="{ active: presetFrameTarget === 'contact' }" @click="presetFrameTarget = 'contact'">给联系人戴</button>
-            <select v-if="presetFrameTarget === 'contact'" v-model="frameContactId">
-              <option v-for="contact in chatState.contacts" :key="contact.id" :value="contact.id">{{ contactDisplayName(contact) }}</option>
-            </select>
-          </div>
-          <p class="frame-preset-hint">用户和联系人分别保存，互不同步。当前正在设置：{{ presetFrameTarget === 'user' ? '用户' : (frameTargetContact ? contactDisplayName(frameTargetContact) : '暂无联系人') }}。</p>
-          <div class="skin-choice-list">
-            <article v-for="skin in avatarFrameChoices" :key="skin.id" class="skin-choice" :class="{ active: selectedPresetAvatarFrameSkin === skin.id }">
-              <label><input v-model="selectedPresetAvatarFrameSkin" type="radio" :value="skin.id" /><span><strong>{{ skin.name }}</strong><small>{{ skin.description || '' }}</small></span></label>
-              <button v-if="skin.id.startsWith('frame-custom-')" type="button" class="skin-delete" @click="removeCustomFrameSkin(skin.id)">删除</button>
-            </article>
-          </div>
-          <details class="skin-code-preview"><summary>查看当前头像框 CSS</summary><textarea readonly :value="selectedAvatarFrameCss || '（当前为无头像框）'"></textarea></details>
-          <div class="skin-create">
-            <input v-model="customFrameName" type="text" maxlength="24" placeholder="新头像框皮肤名称" />
-            <textarea v-model="customFrameCss" rows="5" placeholder="粘贴自定义头像框 CSS，例如 .echoes-avatar-user::after { ... }"></textarea>
-            <div class="auto-chat-hint">建议上传图片后使用应用内生成的数据地址；外部链接优先使用允许跨域、无防盗链的 HTTPS 图片直链。</div>
-            <button type="button" @click="addCustomFrameSkin">添加头像框皮肤</button>
-          </div>
-        </section>
-
-        <section class="skin-editor-section">
-          <div class="skin-section-head"><div><strong>头像框图片调整</strong><span>可切换用户或联系人，透明底图片默认中心对齐</span></div></div>
-          <div class="frame-target-switch">
-            <button type="button" :class="{ active: frameTargetType === 'user' }" @click="frameTargetType = 'user'">用户</button>
-            <button type="button" :class="{ active: frameTargetType === 'contact' }" @click="frameTargetType = 'contact'">联系人</button>
-            <select v-if="frameTargetType === 'contact'" v-model="frameContactId">
-              <option v-for="contact in chatState.contacts" :key="contact.id" :value="contact.id">{{ contactDisplayName(contact) }}</option>
-            </select>
-          </div>
-          <div class="theme-frame-preview">
-            <span class="theme-frame-avatar">
-              <img v-if="frameAvatarImage" :src="frameAvatarImage" alt="头像预览" />
-              <template v-else>{{ frameAvatarFallback }}</template>
-              <img
-                v-if="frameTargetImage"
-                class="theme-frame-image"
-                :src="frameTargetImage"
-                :style="frameTargetStyle"
-                alt="头像框预览"
-              />
-            </span>
-            <div class="theme-frame-preview-copy">
-              <strong>{{ frameTargetLabel }} · {{ frameTargetImage ? '头像框预览' : '尚未上传头像框' }}</strong>
-              <small>可以直接上传透明 PNG，不需要裁剪。</small>
-              <div class="image-actions">
-                <button class="small-button" type="button" @click="themeAvatarFrameInput?.click()">上传透明头像框</button>
-                <button v-if="frameTargetImage" class="small-button" type="button" @click="clearThemeAvatarFrame">清除头像框</button>
-              </div>
-              <input ref="themeAvatarFrameInput" class="hidden-file" type="file" accept="image/*" @change="pickThemeAvatarFrame" />
+        <section class="skin-editor-section toast-skin-section">
+          <div class="skin-section-head"><div><strong>消息弹窗皮肤</strong><span>当前使用：{{ toastSkinLabel }}</span></div></div>
+          <div class="toast-skin-preview-stage">
+            <div class="toast-skin-preview-caption"><span>实时预览</span><small>{{ toastSkinLabel }}</small></div>
+            <div class="toast-skin-preview" :class="`skin-${settings.toastSkin}`">
+              <span class="toast-avatar">渡</span>
+              <span class="toast-main"><strong>收到一条新消息</strong><span>今晚一起听歌吗？</span></span>
+              <span class="toast-time">刚刚</span>
             </div>
           </div>
-          <div class="frame-preset-save">
-            <input v-model.trim="imageFramePresetName" type="text" maxlength="24" placeholder="给当前头像框预设起名" />
-            <button type="button" :disabled="!frameTargetImage" @click="saveCurrentFrameAsPreset">保存为头像框预设</button>
-          </div>
-          <p class="frame-preset-hint">保存后可在上方“头像框预设”列表中随时选用；位置与大小会一并保存。</p>
-          <div v-if="frameTargetImage" class="frame-adjust-grid">
-            <label><span>X 轴</span><input v-model.number="frameOffsetX" type="range" min="-80" max="80" step="1" /><strong>{{ frameOffsetX }}px</strong></label>
-            <label><span>Y 轴</span><input v-model.number="frameOffsetY" type="range" min="-80" max="80" step="1" /><strong>{{ frameOffsetY }}px</strong></label>
-            <label><span>大小</span><input v-model.number="frameScale" type="range" min="0.5" max="2" step="0.01" /><strong>{{ frameScale.toFixed(2) }}×</strong></label>
-            <div class="frame-scale-buttons">
-              <button type="button" @click="adjustThemeAvatarFrameScale(-0.05)">−</button>
-              <button type="button" @click="adjustThemeAvatarFrameScale(0.05)">＋</button>
-              <button type="button" @click="resetThemeAvatarFramePosition">重置位置</button>
-            </div>
-          </div>
-        </section>
-
-        <section class="skin-editor-section">
-          <div class="skin-section-head"><div><strong>转账卡皮肤</strong><span>独立于主题，暂不支持自定义</span></div></div>
-          <div class="skin-choice-list">
-            <article v-for="skin in transferSkinChoices" :key="skin.id" class="skin-choice" :class="{ active: settings.transferCardSkin === skin.id }">
-              <label><input v-model="settings.transferCardSkin" type="radio" :value="skin.id" /><span><strong>{{ skin.name }}</strong><small>{{ skin.description }}</small></span></label>
-            </article>
-          </div>
-        </section>
-
-        <section class="skin-editor-section">
-          <div class="skin-section-head"><div><strong>拍一拍和已读不回皮肤</strong><span>与转账卡使用同一套预设，暂不支持自定义</span></div></div>
-          <div class="skin-choice-list">
-            <article v-for="skin in STATUS_BUBBLE_SKIN_OPTIONS" :key="skin.id" class="skin-choice" :class="{ active: settings.statusBubbleSkin === skin.id }">
-              <label><input v-model="settings.statusBubbleSkin" type="radio" :value="skin.id" /><span><strong>{{ skin.name }}</strong><small>{{ skin.description }}</small></span></label>
-            </article>
+          <div class="toast-skin-grid" role="radiogroup" aria-label="消息弹窗皮肤">
+            <label v-for="skin in TOAST_SKIN_OPTIONS" :key="skin.id" class="toast-skin-choice" :class="{ active: settings.toastSkin === skin.id }">
+              <input v-model="settings.toastSkin" type="radio" :value="skin.id" />
+              <span class="toast-skin-swatch" :style="{ background: skin.surface, color: skin.text }"><i :style="{ background: skin.dot }"></i></span>
+              <span class="toast-skin-copy"><strong>{{ skin.name }}</strong><small>{{ skin.description }}</small></span>
+              <span class="theme-check">{{ settings.toastSkin === skin.id ? '✓' : '' }}</span>
+            </label>
           </div>
         </section>
 
@@ -3877,9 +3242,9 @@ onMounted(() => {
 .auto-chat-subtabs button.active{border-color:var(--theme-primary);background:var(--theme-primary);color:var(--theme-inverse)}
 .auto-chat-tab-panel{display:flex;flex-direction:column;gap:12px}
 .delay-grid label{display:grid;grid-template-columns:minmax(0,1fr) 66px;align-items:center;gap:6px}.delay-grid label>span{grid-column:1 / -1}.delay-grid label select{width:100%;margin:0}.delay-grid label input{width:100%;min-width:0}
-.settings-fixed-head{position:static;z-index:30;height:50px;display:grid;grid-template-columns:42px 1fr 42px;align-items:center;background:color-mix(in srgb,var(--theme-bg) 92%,transparent);backdrop-filter:blur(10px)}
-.settings-fixed-head button{border:0;background:transparent;box-shadow:none;display:grid;place-items:center;padding:0;color:var(--theme-text);cursor:pointer}
-.settings-fixed-head button svg{width:22px;height:22px;display:block}
+.settings-fixed-head{position:static;z-index:30;height:50px;display:grid;grid-template-columns:34px 1fr 34px;align-items:center;background:color-mix(in srgb,var(--theme-bg) 92%,transparent);backdrop-filter:blur(10px)}
+.settings-fixed-head button{width:34px;height:34px;border:0;border-radius:0;background:transparent;box-shadow:none;display:grid;place-items:center;padding:0;color:var(--theme-text);cursor:pointer}
+.settings-fixed-head button svg{width:34px;height:34px;display:block}
 .settings-fixed-head strong{text-align:center;color:var(--theme-primary);font-size:14px;font-weight:800}
 .setting-group.settings-subpage {
   border: 0 !important;
@@ -3993,4 +3358,270 @@ onMounted(() => {
 .custom-font-textarea{min-height:76px;resize:vertical;font-family:monospace;line-height:1.5}
 .font-preset-save{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;margin-top:8px}.font-preset-save input{min-width:0;padding:8px 9px;border:1px solid var(--theme-border-soft);border-radius:9px;background:var(--theme-soft);color:var(--theme-text);font:inherit;font-size:10px}.font-preset-save button{border:0;border-radius:9px;background:var(--theme-primary);color:var(--theme-inverse);font-size:9px;font-weight:800;cursor:pointer}
 .font-preset-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}.font-preset-item{display:flex;align-items:stretch;gap:5px;padding:5px;border:1px solid var(--theme-border-soft);border-radius:10px;background:var(--theme-soft)}.font-preset-item.active{border-color:var(--theme-primary)}.font-preset-apply{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:5px 7px;border:0;background:transparent;color:var(--theme-text);text-align:left;cursor:pointer}.font-preset-apply strong{font-size:10px}.font-preset-apply small{overflow:hidden;color:var(--theme-muted);font-size:8px;text-overflow:ellipsis;white-space:nowrap}.font-preset-delete{flex:none;width:32px;border:0;border-radius:9px;background:var(--theme-danger-surface,var(--theme-soft));color:var(--theme-accent-warm);font-size:9px;font-weight:800;cursor:pointer}
+.app-icon-radius-setting{display:flex;flex-direction:column;gap:8px;padding:10px 11px;border:1px solid var(--theme-border-soft);border-radius:13px;background:var(--theme-soft)}.app-icon-radius-head{display:flex;justify-content:space-between;gap:10px;font-size:10px;font-weight:700}.app-icon-radius-head strong{color:var(--theme-primary);font-variant-numeric:tabular-nums}.app-icon-radius-setting>input{width:100%;accent-color:var(--theme-primary)}.app-icon-radius-preview{display:flex;align-items:center;gap:10px;color:var(--theme-muted);font-size:8.5px;line-height:1.5}.app-icon-radius-sample{flex:none;width:50px;height:50px;display:grid;place-items:center;overflow:hidden;background:var(--theme-surface);border:1px solid var(--theme-border-soft);color:var(--app-icon-color);transition:border-radius .12s ease}.app-icon-radius-sample img{width:100%;height:100%;object-fit:cover}.app-icon-radius-sample svg{width:28px;height:28px}.toast-skin-section{margin-bottom:14px}
+.toast-skin-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.toast-skin-choice{position:relative;display:flex;align-items:center;gap:8px;padding:8px;border:1px solid var(--theme-border-soft);border-radius:11px;background:var(--theme-soft);cursor:pointer}
+.toast-skin-choice.active{border-color:var(--theme-primary);box-shadow:inset 0 0 0 1px var(--theme-primary)}
+.toast-skin-choice input{position:absolute;opacity:0;pointer-events:none}
+.toast-skin-swatch{flex:none;width:42px;height:28px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(0,0,0,.08);border-radius:9px;box-shadow:0 3px 8px rgba(0,0,0,.08);font-size:8px;font-style:normal}
+.toast-skin-swatch i{display:block;width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
+.toast-skin-copy{min-width:0;display:flex;flex-direction:column;gap:2px}
+.toast-skin-copy strong{color:var(--theme-text);font-size:9.5px;line-height:1.2}
+.toast-skin-copy small{overflow:hidden;color:var(--theme-muted);font-size:8px;line-height:1.35;text-overflow:ellipsis;white-space:nowrap}
+.toast-skin-choice .theme-check{position:absolute;top:5px;right:6px;font-size:9px}
+
+.toast-skin-preview-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0 0 10px;
+  padding: 10px 9px 16px;
+  border: 1px solid var(--theme-border-soft);
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 15% 15%, rgba(255, 255, 255, .85), transparent 40%),
+    var(--theme-soft);
+  overflow: visible;
+}
+.toast-skin-preview-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+  color: var(--theme-muted);
+  font-size: 8.5px;
+  letter-spacing: .06em;
+}
+.toast-skin-preview-caption small { color: var(--theme-primary); font-size: 8.5px; font-weight: 700; }
+.toast-skin-preview {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(330px, calc(100vw - 36px));
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 11px 13px;
+  border: 2px solid var(--theme-border);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, .96);
+  box-shadow: 0 14px 36px rgba(var(--theme-primary-rgb), .24);
+  color: var(--theme-text);
+  text-align: left;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+}
+.toast-skin-preview .toast-avatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: linear-gradient(150deg, #77a7ee, #4a90e2);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: .02em;
+}
+.toast-skin-preview .toast-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.toast-skin-preview .toast-main strong { overflow: hidden; font-size: 12px; line-height: 1.3; color: var(--theme-primary); text-overflow: ellipsis; white-space: nowrap; }
+.toast-skin-preview .toast-main > span { overflow: hidden; color: var(--theme-text); font-size: 11.5px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+.toast-skin-preview .toast-time { flex: none; margin-left: auto; color: var(--theme-muted); font-size: 9px; letter-spacing: .1em; white-space: nowrap; }
+/* 消息弹窗皮肤：按参考 HTML 原样移植，比例适配网站 */
+.toast-skin-preview.skin-cream {
+  background: #fffdf8;
+  border: 1px solid rgba(35, 31, 27, .08);
+  border-radius: 16px;
+  box-shadow: 0 20px 44px -28px rgba(58, 48, 38, .55);
+  color: #231f1b;
+}
+.toast-skin-preview.skin-cream .toast-avatar { background: linear-gradient(150deg, #ecdcc4, #c9a97f); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .5); }
+.toast-skin-preview.skin-cream .toast-main strong { color: #2a2621; }
+.toast-skin-preview.skin-cream .toast-main > span { color: #8c8378; }
+.toast-skin-preview.skin-cream .toast-time { color: #b7ac9e; }
+
+.toast-skin-preview.skin-glass {
+  background: rgba(255, 255, 255, .55);
+  border: 1px solid rgba(255, 255, 255, .78);
+  border-radius: 18px;
+  box-shadow: 0 24px 50px -28px rgba(64, 64, 74, .55), inset 0 1px 0 rgba(255, 255, 255, .7);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+  backdrop-filter: blur(20px) saturate(155%);
+  color: #2a2724;
+}
+.toast-skin-preview.skin-glass .toast-avatar { background: linear-gradient(150deg, #cfd9d2, #8fa79a); box-shadow: 0 0 0 2px rgba(255, 255, 255, .6); }
+.toast-skin-preview.skin-glass .toast-main strong { color: #232120; }
+.toast-skin-preview.skin-glass .toast-main > span { color: rgba(35, 33, 32, .6); }
+.toast-skin-preview.skin-glass .toast-time { color: rgba(35, 33, 32, .34); }
+
+.toast-skin-preview.skin-ink {
+  background: #17161a;
+  border: 1px solid rgba(255, 255, 255, .08);
+  border-radius: 14px;
+  box-shadow: 0 24px 46px -22px rgba(0, 0, 0, .68);
+  color: #f6f3ec;
+}
+.toast-skin-preview.skin-ink .toast-avatar { background: linear-gradient(150deg, #40404a, #232329); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); color: #efe9dd; }
+.toast-skin-preview.skin-ink .toast-main strong { color: #f7f4ee; }
+.toast-skin-preview.skin-ink .toast-main > span { color: rgba(247, 244, 238, .58); }
+.toast-skin-preview.skin-ink .toast-time { color: rgba(247, 244, 238, .32); }
+
+.toast-skin-preview.skin-tape {
+  background: #fbf6ea;
+  border: 1px solid rgba(122, 101, 72, .18);
+  border-radius: 6px;
+  box-shadow: 7px 9px 24px -18px rgba(84, 66, 44, .75);
+  transform: rotate(-.6deg);
+}
+.toast-skin-preview.skin-tape::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  width: 64px;
+  height: 14px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, .62);
+  box-shadow: 0 1px 2px rgba(92, 74, 50, .14);
+  transform: translateX(-50%) rotate(-1.6deg);
+  pointer-events: none;
+}
+.toast-skin-preview.skin-tape .toast-avatar { background: linear-gradient(150deg, #e3cbb0, #b1875c); border-radius: 50%; }
+.toast-skin-preview.skin-tape .toast-main strong { font-family: Georgia, "Times New Roman", serif; font-size: 12.5px; font-style: italic; font-weight: 500; color: #4a3f30; }
+.toast-skin-preview.skin-tape .toast-main > span { color: #7a6b55; }
+.toast-skin-preview.skin-tape .toast-time { color: #a8987f; }
+.toast-skin-preview.skin-line {
+  background: rgba(255, 255, 255, .94);
+  border: 1px solid #1c1916;
+  border-radius: 10px;
+  box-shadow: none;
+  padding-left: 16px;
+  color: #1c1916;
+}
+.toast-skin-preview.skin-line::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: #1c1916;
+  pointer-events: none;
+}
+.toast-skin-preview.skin-line .toast-avatar { width: 32px; height: 32px; border-radius: 9px; background: #1c1916; color: #f6f3ec; font-size: 12px; }
+.toast-skin-preview.skin-line .toast-main strong { font-size: 11.5px; font-weight: 700; letter-spacing: .08em; color: #1c1916; }
+.toast-skin-preview.skin-line .toast-main > span { color: #7d766c; font-size: 10.5px; }
+.toast-skin-preview.skin-line .toast-time { color: #1c1916; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 8.5px; letter-spacing: .06em; }
+
+.toast-skin-preview.skin-mono {
+  align-items: center;
+  background: #fff;
+  border: 1px solid rgba(20, 20, 20, .1);
+  border-radius: 14px;
+  box-shadow: 0 12px 28px -24px rgba(20, 20, 20, .55);
+  color: #17161a;
+}
+.toast-skin-preview.skin-mono .toast-avatar { width: 34px; height: 34px; border-radius: 8px; background: linear-gradient(150deg, #bdbab5, #6f6c67); font-size: 12px; }
+.toast-skin-preview.skin-mono .toast-main { gap: 3px; }
+.toast-skin-preview.skin-mono .toast-main strong { color: #17161a; font-size: 12.5px; font-weight: 700; letter-spacing: .01em; }
+.toast-skin-preview.skin-mono .toast-main > span { color: #8a8782; font-size: 11.5px; }
+.toast-skin-preview.skin-mono .toast-time { align-self: center; margin-top: 0; color: #9b9791; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
+
+.toast-skin-preview.skin-quiet {
+  background: #fff;
+  border: 1px solid #eeebe6;
+  border-radius: 10px;
+  box-shadow: 0 10px 24px -24px rgba(40, 36, 30, .45);
+  color: #2c2925;
+}
+.toast-skin-preview.skin-quiet::before {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 10px;
+  width: 36px;
+  height: 16px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='16' viewBox='0 0 36 16'%3E%3Cg stroke='%23231f1b' stroke-width='1.3' stroke-linecap='round' opacity='.32'%3E%3Cpath d='M3 4l8 4M17 2l7 4M26 9l5 4M30 3l3 3'/%3E%3C/g%3E%3C/svg%3E") no-repeat top right / 36px 16px;
+  pointer-events: none;
+}
+.toast-skin-preview.skin-quiet .toast-avatar { width: 34px; height: 34px; border-radius: 9px; background: linear-gradient(150deg, #e4decf, #b8ac97); font-size: 12px; }
+.toast-skin-preview.skin-quiet .toast-main { gap: 4px; padding-right: 24px; }
+.toast-skin-preview.skin-quiet .toast-main strong { color: #2c2925; font-size: 11.5px; font-weight: 600; }
+.toast-skin-preview.skin-quiet .toast-main > span { color: #9a978f; font-size: 10.5px; }
+.toast-skin-preview.skin-quiet .toast-time { display: none; }
+
+.toast-skin-preview.skin-frost {
+  align-items: center;
+  padding: 7px 16px 7px 7px;
+  border: 1px solid rgba(255, 255, 255, .85);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .72);
+  box-shadow: 0 20px 44px -26px rgba(64, 74, 84, .55);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+  backdrop-filter: blur(18px) saturate(130%);
+  color: #3d3a37;
+}
+.toast-skin-preview.skin-frost .toast-avatar { width: 46px; height: 46px; background: linear-gradient(150deg, #cdd8e0, #8d9aa5); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .5); }
+.toast-skin-preview.skin-frost .toast-main { gap: 3px; }
+.toast-skin-preview.skin-frost .toast-main strong { color: #3d3a37; font-size: 11.5px; font-weight: 600; }
+.toast-skin-preview.skin-frost .toast-main > span { display: flex; align-items: center; gap: 4px; color: #85817b; font-size: 10px; }
+.toast-skin-preview.skin-frost .toast-main > span::before {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M2 2.6h8v5.2H6.2L4 10V7.8H2z' fill='%23827d76'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.toast-skin-preview.skin-frost .toast-time { display: none; }
+
+.toast-skin-preview.skin-blush {
+  padding: 7px 16px 7px 7px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(100deg, #fdf0f2 0%, #fffaf9 48%, #f7f5ff 100%);
+  box-shadow: 0 18px 42px -30px rgba(186, 148, 158, .65), inset 0 0 0 1px rgba(255, 255, 255, .85);
+  color: #4a4444;
+}
+.toast-skin-preview.skin-blush .toast-avatar { width: 48px; height: 48px; background: linear-gradient(150deg, #fbe2e6, #e6bcc6); color: #fff; font-size: 14px; box-shadow: 0 6px 14px -10px rgba(190, 140, 150, .9); }
+.toast-skin-preview.skin-blush .toast-main { gap: 3px; }
+.toast-skin-preview.skin-blush .toast-main strong { color: #4a4444; font-size: 11.5px; font-weight: 600; }
+.toast-skin-preview.skin-blush .toast-main > span { color: #a29a9a; font-size: 10px; }
+.toast-skin-preview.skin-blush .toast-time { color: #b6adad; font-size: 9px; letter-spacing: .04em; }
+
+.toast-skin-preview.skin-veil {
+  padding: 8px 16px 8px 8px;
+  border: 1px solid #f1efec;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 16px 38px -28px rgba(80, 70, 60, .42);
+  color: #43403c;
+}
+.toast-skin-preview.skin-veil .toast-avatar { width: 46px; height: 46px; background: linear-gradient(150deg, #efece7, #cdc7bd); color: #7d7770; font-size: 14px; }
+.toast-skin-preview.skin-veil .toast-main { gap: 3px; padding-left: 10px; border-left: 1px solid #ece9e5; }
+.toast-skin-preview.skin-veil .toast-main strong { color: #43403c; font-size: 11.5px; font-weight: 600; }
+.toast-skin-preview.skin-veil .toast-main > span { color: #a5a09a; font-size: 10px; }
+.toast-skin-preview.skin-veil .toast-time { display: none; }
+
+.toast-skin-preview.skin-tape { margin-top: 6px; transform: rotate(-.6deg); }
+
+/* 联系人头像始终使用原生颜色，不被弹窗皮肤重新染色 */
+.toast-skin-preview .toast-avatar {
+  background: #4a90e2 !important;
+  color: #ffffff !important;
+}
+.toast-skin-preview .toast-avatar img {
+  filter: none !important;
+  opacity: 1 !important;
+  mix-blend-mode: normal !important;
+}
+
+.toast-skin-preview[class*="skin-"]:not(.skin-default):not(.skin-glass):not(.skin-frost) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 </style>

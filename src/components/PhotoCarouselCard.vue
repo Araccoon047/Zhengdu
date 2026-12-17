@@ -1,11 +1,13 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { listCarouselPhotos } from '../album-store'
+import { listPhotos } from '../album-store'
 import { settings } from '../settings'
 import { go, store } from '../store'
+import { widgetConfig } from '../widgets-store'
 
 const photos = ref([])
 const index = ref(0)
+const config = computed(() => widgetConfig('photo-carousel-card'))
 const loading = ref(true)
 let timer = null
 let refreshTimer = null
@@ -52,7 +54,13 @@ function preloadPhotos(list) {
 
 async function refreshPhotos() {
   try {
-    const next = await listCarouselPhotos()
+    const all = await listPhotos()
+    const wantedIds = Array.isArray(config.value.photoIds)
+      ? config.value.photoIds.map((id) => String(id))
+      : []
+    const byId = new Map(all.map((photo) => [String(photo.id), photo]))
+    const selected = wantedIds.map((id) => byId.get(id)).filter(Boolean)
+    const next = selected.length ? selected : all.filter((photo) => photo.collectionId === 'carousel')
     preloadPhotos(next)
     photos.value = next
     if (!next.length) index.value = 0
@@ -79,6 +87,7 @@ function openAlbum() {
 }
 
 watch([speedSeconds, () => photos.value.length], restartTimer)
+watch(() => config.value.photoIds, () => { refreshPhotos() }, { deep: true })
 
 onMounted(() => {
   refreshPhotos()
@@ -131,7 +140,7 @@ onUnmounted(() => {
   min-height: 0;
   padding: 0;
   border: 0;
-  border-radius: 18px;
+  border-radius: var(--widget-radius, 18px);
   overflow: hidden;
   background: transparent;
   display: block;

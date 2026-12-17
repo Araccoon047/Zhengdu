@@ -1,7 +1,8 @@
-import { computed, reactive, watch } from 'vue'
+﻿import { computed, reactive, watch } from 'vue'
 import musicData from './data/music.json'
-import { sendIncomingText, showAppNotice } from './chat'
-import { toPlayUrl } from './netease-music'
+import { chatState, contactById, contactDisplayName, primaryContact, receiveIncomingMessage, sendIncomingText, sendOutgoing, showAppNotice } from './chat'
+import { go } from './store'
+import { toPlayUrl, fetchSongLyric } from './netease-music'
 
 const LIBRARY_KEY = 'zhengdu_music_library_v1'
 const PLAYLISTS_KEY = 'zhengdu_music_playlists_v1'
@@ -14,6 +15,11 @@ const CURRENT_KEY = 'zhengdu_music_current_v1'
 const DB_NAME = 'zhengdu_music_files_v1'
 const DB_STORE = 'files'
 const REQUEST_TIME_KEY = 'zhengdu_music_request_at_v1'
+const TA_FAVORITES_BY_KEY = 'zhengdu_music_ta_favorites_by_v1'
+const TA_PLAYLISTS_KEY = 'zhengdu_music_ta_playlists_v1'
+const INVITES_KEY = 'zhengdu_music_invites_v1'
+const LYRIC_QUOTES_KEY = 'zhengdu_music_lyric_quotes_v1'
+const LAST_LYRIC_KEY = 'zhengdu_music_last_lyric_at_v1'
 
 const audioFiles = import.meta.glob('./assets/songs/*.wav', {
   eager: true,
@@ -44,10 +50,14 @@ export const MUSIC_MODES = [
 export const MUSIC_SETTINGS_DEFAULTS = Object.freeze({
   floatEnabled: false,
   floatOpacity: 92,
-  floatNudgeTexts: ["被你发现了","一起听完这首歌吧","今天也在这里陪你","再靠近一点"],
   requestChance: 5,
   requestChanceRandom: false,
+  listenAcceptChance: 80,
+  listenAcceptChanceRandom: false,
   cooldownMinutes: 10,
+  taPushEnabled: true,
+  taPushChance: 15,
+  taPushChanceRandom: false,
   widgetCoverMode: 'song',
   widgetLayout: 'wide',
   taReserveChance: 6,
@@ -64,6 +74,12 @@ export const MUSIC_SETTINGS_DEFAULTS = Object.freeze({
   taPauseChanceRandom: false,
   taFavoriteChance: 20,
   taFavoriteChanceRandom: false,
+  lyricChance: 60,
+  lyricChanceRandom: false,
+  lyricMax: 4,
+  neteaseApi: '',
+  neteaseCookie: '',
+  volume: 80,
 })
 
 function loadArray(key) {
@@ -84,31 +100,48 @@ function loadObject(key, fallback = {}) {
   }
 }
 
+function loadProbability(value, fallback, max = 100) {
+  if (value === undefined || value === null || value === '') return fallback
+  const number = Number(value)
+  if (!Number.isFinite(number)) return fallback
+  return Math.min(max, Math.max(0, number))
+}
+
 function loadSettings() {
   const saved = loadObject(SETTINGS_KEY)
   return {
     floatEnabled: saved.floatEnabled === undefined ? false : Boolean(saved.floatEnabled),
     floatOpacity: Math.min(100, Math.max(20, Number(saved.floatOpacity) || 92)),
-    floatNudgeTexts: MUSIC_SETTINGS_DEFAULTS.floatNudgeTexts.map((fallback, index) => String(Array.isArray(saved.floatNudgeTexts) ? saved.floatNudgeTexts[index] ?? fallback : fallback).trim().slice(0, 50) || fallback),
-    requestChance: Math.min(30, Math.max(0, Number(saved.requestChance) || 5)),
+    requestChance: loadProbability(saved.requestChance, 5, 30),
     requestChanceRandom: Boolean(saved.requestChanceRandom),
+    listenAcceptChance: loadProbability(saved.listenAcceptChance, 80),
+    listenAcceptChanceRandom: Boolean(saved.listenAcceptChanceRandom),
     cooldownMinutes: [0, 5, 10].includes(Number(saved.cooldownMinutes)) ? Number(saved.cooldownMinutes) : 10,
     widgetCoverMode: saved.widgetCoverMode === 'playlist' ? 'playlist' : 'song',
     widgetLayout: saved.widgetLayout === 'square' ? 'square' : 'wide',
-    taReserveChance: Math.min(100, Math.max(0, Number(saved.taReserveChance) || 6)),
+    taPushEnabled: saved.taPushEnabled === undefined ? true : Boolean(saved.taPushEnabled),
+    taPushChance: loadProbability(saved.taPushChance, 15),
+    taPushChanceRandom: Boolean(saved.taPushChanceRandom),
+    taReserveChance: loadProbability(saved.taReserveChance, 6),
     taReserveChanceRandom: Boolean(saved.taReserveChanceRandom),
-    taNextChance: Math.min(100, Math.max(0, Number(saved.taNextChance) || 15)),
+    taNextChance: loadProbability(saved.taNextChance, 15),
     taNextChanceRandom: Boolean(saved.taNextChanceRandom),
-    taRandomChance: Math.min(100, Math.max(0, Number(saved.taRandomChance) || 10)),
+    taRandomChance: loadProbability(saved.taRandomChance, 10),
     taRandomChanceRandom: Boolean(saved.taRandomChanceRandom),
-    taModeChance: Math.min(100, Math.max(0, Number(saved.taModeChance) || 5)),
+    taModeChance: loadProbability(saved.taModeChance, 5),
     taModeChanceRandom: Boolean(saved.taModeChanceRandom),
     taMode: ['order', 'shuffle', 'single', 'list', 'random'].includes(saved.taMode) ? saved.taMode : 'random',
     taPauseEnabled: saved.taPauseEnabled === undefined ? true : Boolean(saved.taPauseEnabled),
-    taPauseChance: Math.min(100, Math.max(0, Number(saved.taPauseChance) || 3)),
+    taPauseChance: loadProbability(saved.taPauseChance, 3),
     taPauseChanceRandom: Boolean(saved.taPauseChanceRandom),
-    taFavoriteChance: Math.min(100, Math.max(0, Number(saved.taFavoriteChance) || 20)),
+    taFavoriteChance: loadProbability(saved.taFavoriteChance, 20),
     taFavoriteChanceRandom: Boolean(saved.taFavoriteChanceRandom),
+    lyricChance: loadProbability(saved.lyricChance, 60),
+    lyricChanceRandom: Boolean(saved.lyricChanceRandom),
+    lyricMax: Math.min(4, Math.max(1, Number(saved.lyricMax) || 4)),
+    neteaseApi: String(saved.neteaseApi || '').trim(),
+    neteaseCookie: String(saved.neteaseCookie || '').trim(),
+    volume: Math.min(100, Math.max(0, Number(saved.volume ?? 80))),
   }
 }
 
@@ -120,6 +153,11 @@ export const musicState = reactive({
   playlists: loadArray(PLAYLISTS_KEY),
   favorites: loadArray(FAVORITES_KEY),
   taFavorites: loadArray(TA_FAVORITES_KEY),
+  taFavoritesBy: loadObject(TA_FAVORITES_BY_KEY),
+  taPlaylistsBy: loadObject(TA_PLAYLISTS_KEY),
+  invites: loadArray(INVITES_KEY),
+  lyricQuotes: loadArray(LYRIC_QUOTES_KEY),
+  withContactId: typeof currentSaved.withContactId === 'string' ? currentSaved.withContactId : '',
   history: loadArray(HISTORY_KEY),
   myHistory: loadArray(MY_HISTORY_KEY),
   currentId: typeof currentSaved.id === 'string' ? currentSaved.id : '',
@@ -134,6 +172,9 @@ export const musicState = reactive({
   loadingTrackId: '',
   changeDirection: 'next',
   changeSerial: 0,
+  lyricLoading: '',
+  sleepAt: 0,
+  sleepEnd: false,
 })
 export const musicSettings = reactive(loadSettings())
 
@@ -145,6 +186,18 @@ musicState.taFavorites = musicState.taFavorites.filter((id) => !isBuiltinRef(id)
 musicState.queue = musicState.queue.filter((id) => !isBuiltinRef(id))
 musicState.history = musicState.history.filter((item) => !isBuiltinRef(item?.trackId))
 musicState.myHistory = musicState.myHistory.filter((item) => !isBuiltinRef(item?.trackId))
+musicState.taFavoritesBy = Object.fromEntries(
+  Object.entries(musicState.taFavoritesBy || {}).map(([cid, ids]) => [cid, Array.isArray(ids) ? ids.filter((id) => !isBuiltinRef(id)) : []])
+)
+musicState.taPlaylistsBy = Object.fromEntries(
+  Object.entries(musicState.taPlaylistsBy || {}).map(([cid, lists]) => [cid, Array.isArray(lists) ? lists : []])
+)
+musicState.invites = musicState.invites.filter((item) => item && !isBuiltinRef(item.trackId))
+musicState.lyricQuotes = musicState.lyricQuotes.filter((item) => item && !isBuiltinRef(item.trackId))
+if (!Object.keys(musicState.taFavoritesBy).length && musicState.taFavorites.length) {
+  const cid = chatState.activeId || primaryContact()?.id || ''
+  if (cid) musicState.taFavoritesBy[cid] = musicState.taFavorites.filter((id) => !isBuiltinRef(id))
+}
 if (isBuiltinRef(musicState.currentId)) {
   musicState.currentId = ''
   musicState.currentTime = 0
@@ -156,6 +209,11 @@ let inviteTimer = null
 let favoriteTimer = null
 let pauseTimer = null
 let nextTimer = null
+let lyricTimer = null
+let taPushTimer = null
+const inviteResponseTimers = new Map()
+const chatPushTimers = new Map()
+const chatPushSeen = new Map()
 const objectUrls = new Map()
 
 function chance(percent, random = false) {
@@ -164,6 +222,9 @@ function chance(percent, random = false) {
 }
 function saveArray(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)) } catch {}
+}
+function saveObject(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value && typeof value === 'object' ? value : {})) } catch {}
 }
 export function trackById(id) {
   return musicState.library.find((track) => track.id === id) || null
@@ -222,11 +283,15 @@ function persistAll() {
   saveArray(PLAYLISTS_KEY, musicState.playlists)
   saveArray(FAVORITES_KEY, musicState.favorites)
   saveArray(TA_FAVORITES_KEY, musicState.taFavorites)
+  saveObject(TA_FAVORITES_BY_KEY, musicState.taFavoritesBy)
+  saveObject(TA_PLAYLISTS_KEY, musicState.taPlaylistsBy)
+  saveArray(INVITES_KEY, musicState.invites.slice(0, 200))
+  saveArray(LYRIC_QUOTES_KEY, musicState.lyricQuotes.slice(0, 300))
   saveArray(HISTORY_KEY, musicState.history.slice(0, 300))
   saveArray(MY_HISTORY_KEY, musicState.myHistory.slice(0, 300))
   saveArray(SETTINGS_KEY, musicSettings)
   try {
-    localStorage.setItem(CURRENT_KEY, JSON.stringify({ id: musicState.currentId, mode: musicState.mode, queue: musicState.queue }))
+    localStorage.setItem(CURRENT_KEY, JSON.stringify({ id: musicState.currentId, mode: musicState.mode, queue: musicState.queue, withContactId: musicState.withContactId }))
   } catch {}
 }
 
@@ -234,6 +299,7 @@ function initAudio() {
   if (audio || typeof Audio === 'undefined') return audio
   audio = new Audio()
   audio.preload = 'metadata'
+  audio.volume = Math.min(1, Math.max(0, (Number(musicSettings.volume) || 80) / 100))
   audio.addEventListener('loadedmetadata', () => {
     musicState.duration = Number.isFinite(audio.duration) ? audio.duration : 0
     const current = trackById(musicState.currentId)
@@ -243,12 +309,18 @@ function initAudio() {
   audio.addEventListener('timeupdate', () => {
     musicState.currentTime = Number(audio.currentTime) || 0
     if (!musicState.duration && Number.isFinite(audio.duration)) musicState.duration = audio.duration
+    if (musicState.sleepAt && Date.now() >= musicState.sleepAt) {
+      musicState.sleepAt = 0
+      pauseMusic()
+      musicState.lastAction = '定时停止到了 · 已暂停'
+    }
   })
   audio.addEventListener('play', () => {
     musicState.playing = true
+    updateMediaSession(currentTrack.value, true)
     armTaActions()
   })
-  audio.addEventListener('pause', () => { musicState.playing = false })
+  audio.addEventListener('pause', () => { musicState.playing = false; updateMediaSession(currentTrack.value, false) })
   audio.addEventListener('ended', () => handleTrackEnded())
   audio.addEventListener('error', () => {
     musicState.playing = false
@@ -257,6 +329,27 @@ function initAudio() {
   return audio
 }
 
+function updateMediaSession(track, playing = false) {
+  try {
+    if (!('mediaSession' in navigator) || !navigator.mediaSession) return
+    navigator.mediaSession.playbackState = track ? (playing ? 'playing' : 'paused') : 'none'
+    if (track && 'MediaMetadata' in window) {
+      navigator.mediaSession.metadata = new window.MediaMetadata({
+        title: track.name || '未知歌曲',
+        artist: track.artist || '未知歌手',
+        album: '争渡音乐',
+        artwork: track.cover ? [{ src: track.cover, sizes: '512x512' }] : [],
+      })
+    }
+    if (!window.__zhengduMusicMediaBound) {
+      window.__zhengduMusicMediaBound = true
+      navigator.mediaSession.setActionHandler('play', () => playMusic())
+      navigator.mediaSession.setActionHandler('pause', () => pauseMusic())
+      navigator.mediaSession.setActionHandler('previoustrack', () => playPrev())
+      navigator.mediaSession.setActionHandler('nexttrack', () => playNext())
+    }
+  } catch {}
+}
 function addMyHistory(track) {
   if (!track) return
   musicState.myHistory = [
@@ -296,12 +389,15 @@ function markRequestTime() {
 }
 function scheduleInvite(track) {
   clearTimeout(inviteTimer)
+  inviteTimer = null
   if (!track || !requestCooldownReady() || !chance(musicSettings.requestChance, musicSettings.requestChanceRandom)) return
+  const cid = currentMusicContactId()
+  if (!cid) return
   inviteTimer = setTimeout(() => {
-    addInviteHistory(track, '概率邀请')
+    inviteTimer = null
+    if (!requestCooldownReady()) return
     markRequestTime()
-    setTaMusicAction(`TA 邀请你一起听《${track.name}》`)
-    sendIncomingText(`想和你一起听《${track.name}》`)
+    createMusicInvite(null, cid)
   }, 5000)
 }
 function scheduleTaFavorite(track) {
@@ -332,16 +428,79 @@ function scheduleTaNext(track) {
     setTaMusicAction('TA 主动切了下一首')
   }, 8000 + Math.random() * 120000)
 }
+function pickSongForPush(excludeId = '') {
+  const pool = musicState.library.filter((track) => track && track.id && track.id !== excludeId)
+  if (pool.length) return pool[Math.floor(Math.random() * pool.length)]
+  return musicState.library.find((track) => track && track.id) || null
+}
+
+export function pushSongToChat(track, contactId = '', options = {}) {
+  const cid = contactId || currentMusicContactId()
+  const target = track && track.id ? (trackById(track.id) || track) : null
+  if (!cid || !target || !trackById(target.id)) return null
+  const songName = target.name || '未命名歌曲'
+  const message = receiveIncomingMessage({
+    type: 'songPush',
+    trackId: target.id,
+    trackName: songName,
+    artist: target.artist || '',
+    cover: target.cover || target.pic || '',
+    text: `${contactMusicName(cid)} 推了一首：《${songName}》`,
+    sourceLabels: ['推歌'],
+    sourceGroup: options.source || '推歌',
+  }, cid)
+  if (!message) return null
+  setTaMusicAction(`${contactMusicName(cid)} 给你推了一首《${target.name || '未命名歌曲'}》`, cid)
+  persistAll()
+  return message
+}
+
+function scheduleTaPush(track) {
+  clearTimeout(taPushTimer)
+  taPushTimer = null
+  if (!track || musicSettings.taPushEnabled === false) return
+  const cid = currentMusicContactId()
+  if (!cid) return
+  if (!chance(musicSettings.taPushChance, musicSettings.taPushChanceRandom)) return
+  const pool = musicState.library.filter((item) => item && item.id && item.id !== track.id)
+  if (!pool.length) return
+  taPushTimer = setTimeout(() => {
+    taPushTimer = null
+    if (musicState.currentId !== track.id || !musicState.playing) return
+    const picked = pool[Math.floor(Math.random() * pool.length)]
+    if (picked) pushSongToChat(picked, cid)
+  }, 10000 + Math.random() * 15000)
+}
+
+function scheduleChatSongPush(contactId = '') {
+  if (!contactId || musicSettings.taPushEnabled === false) return
+  if (!chance(musicSettings.taPushChance, musicSettings.taPushChanceRandom)) return
+  const old = chatPushTimers.get(contactId)
+  if (old) clearTimeout(old)
+  const timer = setTimeout(() => {
+    chatPushTimers.delete(contactId)
+    if (!contactById(contactId)) return
+    const picked = pickSongForPush(musicState.currentId)
+    if (picked) pushSongToChat(picked, contactId)
+  }, 1800 + Math.random() * 2200)
+  chatPushTimers.set(contactId, timer)
+}
+
 function armTaActions() {
   const track = currentTrack.value
+  clearTimeout(taPushTimer)
+  taPushTimer = null
   clearTimeout(favoriteTimer)
   clearTimeout(pauseTimer)
   clearTimeout(nextTimer)
+  clearTimeout(lyricTimer)
   if (!track) return
   scheduleInvite(track)
+  scheduleTaPush(track)
   scheduleTaFavorite(track)
   scheduleTaPause(track)
   scheduleTaNext(track)
+  scheduleLyricQuote(track)
 }
 function reserveRandomTrack() {
   const pool = musicState.library.filter((track) => track.id !== musicState.currentId)
@@ -450,6 +609,12 @@ export function playPrev() {
   return playTrack(list[(index - 1 + list.length) % list.length].id, { direction: 'prev' })
 }
 export function handleTrackEnded() {
+  if (musicState.sleepEnd) {
+    musicState.sleepEnd = false
+    pauseMusic()
+    musicState.lastAction = '播完这首就停 · 已暂停'
+    return
+  }
   const track = currentTrack.value
   if (musicState.mode === 'single') {
     seekMusic(0)
@@ -558,7 +723,7 @@ export async function removeMusicTracks(ids) {
  */
 export function neteaseCleanCandidates() {
   return musicState.library.filter(
-    (track) => track && track.source === 'url' && track.sourceId && track.source !== 'builtin'
+    (track) => track && track.sourceId && ['url', 'netease'].includes(track.source)
   )
 }
 
@@ -755,13 +920,277 @@ export function toggleFavorite(trackId) {
   persistAll()
   return musicState.favorites.includes(trackId)
 }
-export function toggleTaFavorite(trackId) {
-  if (!trackId) return false
-  musicState.taFavorites = musicState.taFavorites.includes(trackId)
-    ? musicState.taFavorites.filter((id) => id !== trackId)
-    : [trackId, ...musicState.taFavorites]
+export function currentMusicContactId() {
+  if (musicState.withContactId && contactById(musicState.withContactId)) return musicState.withContactId
+  if (chatState.activeId && contactById(chatState.activeId)) return chatState.activeId
+  return primaryContact()?.id || ''
+}
+export function contactMusicName(contactId = '') {
+  const contact = contactById(contactId || currentMusicContactId())
+  return contact ? contactDisplayName(contact) : '联系人'
+}
+export function taFavoritesFor(contactId = '') {
+  const cid = contactId || currentMusicContactId()
+  const raw = cid ? musicState.taFavoritesBy?.[cid] : null
+  return Array.isArray(raw) ? raw.filter((id) => trackById(id)) : []
+}
+export function taPlaylistsFor(contactId = '') {
+  const cid = contactId || currentMusicContactId()
+  const raw = cid ? musicState.taPlaylistsBy?.[cid] : null
+  if (!Array.isArray(raw)) return []
+  return raw.map((playlist) => ({
+    ...playlist,
+    trackIds: Array.isArray(playlist?.trackIds) ? playlist.trackIds.filter((id) => trackById(id)) : [],
+  }))
+}
+export function toggleTaFavorite(trackId, contactId = '', forceAdd = false) {
+  if (!trackId || !trackById(trackId)) return false
+  const cid = contactId || currentMusicContactId()
+  if (!cid) return false
+  if (!musicState.taFavoritesBy || typeof musicState.taFavoritesBy !== 'object' || Array.isArray(musicState.taFavoritesBy)) {
+    musicState.taFavoritesBy = {}
+  }
+  const list = Array.isArray(musicState.taFavoritesBy[cid]) ? musicState.taFavoritesBy[cid] : []
+  const exists = list.includes(trackId)
+  musicState.taFavoritesBy[cid] = forceAdd || !exists
+    ? [trackId, ...list.filter((id) => id !== trackId)]
+    : list.filter((id) => id !== trackId)
   persistAll()
-  return musicState.taFavorites.includes(trackId)
+  return musicState.taFavoritesBy[cid].includes(trackId)
+}
+export function addTaPlaylist(contactId = '', name = '') {
+  const cid = contactId || currentMusicContactId()
+  const clean = String(name || '').trim()
+  if (!cid || !clean) return null
+  if (!musicState.taPlaylistsBy || typeof musicState.taPlaylistsBy !== 'object' || Array.isArray(musicState.taPlaylistsBy)) {
+    musicState.taPlaylistsBy = {}
+  }
+  const playlist = { id: `tapl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: clean, trackIds: [], createdAt: Date.now() }
+  musicState.taPlaylistsBy[cid] = [playlist, ...taPlaylistsFor(cid)]
+  persistAll()
+  return playlist
+}
+export function removeTaPlaylist(contactId = '', playlistId = '') {
+  const cid = contactId || currentMusicContactId()
+  if (!cid || !playlistId) return false
+  musicState.taPlaylistsBy[cid] = taPlaylistsFor(cid).filter((playlist) => playlist.id !== playlistId)
+  persistAll()
+  return true
+}
+export function addTrackToTaPlaylist(contactId = '', playlistId = '', trackId = '') {
+  const cid = contactId || currentMusicContactId()
+  if (!cid || !playlistId || !trackById(trackId)) return false
+  const lists = taPlaylistsFor(cid)
+  const list = lists.find((playlist) => playlist.id === playlistId)
+  if (!list) return false
+  if (!list.trackIds.includes(trackId)) list.trackIds.unshift(trackId)
+  musicState.taPlaylistsBy[cid] = lists
+  persistAll()
+  return true
+}
+export function removeTrackFromTaPlaylist(contactId = '', playlistId = '', trackId = '') {
+  const cid = contactId || currentMusicContactId()
+  const lists = taPlaylistsFor(cid)
+  const list = lists.find((playlist) => playlist.id === playlistId)
+  if (!list) return false
+  list.trackIds = list.trackIds.filter((id) => id !== trackId)
+  musicState.taPlaylistsBy[cid] = lists
+  persistAll()
+  return true
+}
+function contactSongPool(contactId = '', excludeId = '') {
+  const cid = contactId || currentMusicContactId()
+  const ownIds = [
+    ...taFavoritesFor(cid),
+    ...taPlaylistsFor(cid).flatMap((playlist) => playlist.trackIds),
+  ].filter((id) => id !== excludeId)
+  const preferred = [...new Set(ownIds)].map(trackById).filter(Boolean)
+  const fallback = musicState.library.filter((track) => track.id !== excludeId)
+  if (preferred.length && (Math.random() < 0.72 || !fallback.length)) return preferred
+  return fallback
+}
+export function contactChooseSong(contactId = '', reason = '自主选歌') {
+  const cid = contactId || currentMusicContactId()
+  const pool = contactSongPool(cid, musicState.currentId)
+  if (!pool.length) {
+    setTaMusicAction(`${contactMusicName(cid)} 想选歌，但曲库还是空的`, cid)
+    return false
+  }
+  const track = pool[Math.floor(Math.random() * pool.length)]
+  musicState.withContactId = cid
+  addInviteHistory(track, reason, cid)
+  setTaMusicAction(`${contactMusicName(cid)} 自己选了《${track.name}》`, cid)
+  playTrack(track.id, { direction: 'next' })
+  persistAll()
+  return true
+}
+export function contactChooseMode(contactId = '') {
+  const cid = contactId || currentMusicContactId()
+  const modes = MUSIC_MODES.map((item) => item.id)
+  const selectedMode = musicSettings.taMode === 'random'
+    ? modes[Math.floor(Math.random() * modes.length)]
+    : musicSettings.taMode
+  if (!modes.includes(selectedMode)) return ''
+  musicState.mode = selectedMode
+  const label = MUSIC_MODES.find((item) => item.id === selectedMode)?.label || selectedMode
+  setTaMusicAction(`${contactMusicName(cid)} 把播放模式换成了「${label}」`, cid)
+  persistAll()
+  return selectedMode
+}
+function pickRandomListenTrack(excludeId = '') {
+  let pool = musicState.library.filter((track) => track && track.id && track.id !== excludeId)
+  if (!pool.length) pool = musicState.library.filter((track) => track && track.id)
+  if (!pool.length) return null
+  return pool[Math.floor(Math.random() * pool.length)]
+}
+
+function acceptListenInvite(inviteId, options = {}) {
+  const invite = musicState.invites.find((item) => item.id === inviteId)
+  if (!invite || invite.status !== 'waiting') return false
+  if (invite.direction === 'outgoing' && !options.byContact) return false
+  const fixedTrack = invite.trackId ? trackById(invite.trackId) : null
+  const track = fixedTrack || pickRandomListenTrack(musicState.currentId)
+  if (!track) {
+    invite.status = 'empty'
+    invite.answeredAt = Date.now()
+    setTaMusicAction('曲库还是空的，没法一起听')
+    persistAll()
+    return false
+  }
+  invite.status = 'accepted'
+  invite.answeredAt = Date.now()
+  invite.trackId = track.id
+  invite.trackName = track.name
+  invite.artist = track.artist || ''
+  invite.cover = track.cover || track.pic || ''
+  musicState.withContactId = invite.cid
+  addInviteHistory(track, invite.direction === 'outgoing' ? '接受邀请 · 一起听' : '一起听', invite.cid)
+  setTaMusicAction(`和 ${contactMusicName(invite.cid)} 一起听《${track.name}》`, invite.cid)
+  persistAll()
+  const result = playTrack(track.id, { direction: 'next' })
+  if (invite.navigateOnAccept) {
+    Promise.resolve(result).then(() => go('music')).catch(() => {})
+  }
+  return true
+}
+
+function scheduleOutgoingInviteResponse(inviteId) {
+  clearTimeout(inviteResponseTimers.get(inviteId))
+  const invite = musicState.invites.find((item) => item.id === inviteId)
+  if (!invite) return
+  const timer = setTimeout(() => {
+    inviteResponseTimers.delete(inviteId)
+    const live = musicState.invites.find((item) => item.id === inviteId)
+    if (!live || live.status !== 'waiting' || live.direction !== 'outgoing') return
+    if (!chance(musicSettings.listenAcceptChance, musicSettings.listenAcceptChanceRandom)) {
+      live.status = 'declined'
+      live.answeredAt = Date.now()
+      setTaMusicAction(`${contactMusicName(live.cid)} 婉拒了一起听邀请`, live.cid)
+      persistAll()
+      return
+    }
+    acceptListenInvite(live.id, { byContact: true })
+  }, 2600 + Math.random() * 3200)
+  inviteResponseTimers.set(inviteId, timer)
+}
+
+export function createOutgoingListenInvite(contactId = '') {
+  const cid = contactId || currentMusicContactId()
+  if (!cid) return null
+  const existing = musicState.invites.find((item) => item.direction === 'outgoing' && item.cid === cid && item.status === 'waiting')
+  if (existing) return existing
+  const invite = {
+    id: `mi-out-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    cid,
+    direction: 'outgoing',
+    manual: true,
+    trackId: '',
+    trackName: '',
+    artist: '',
+    cover: '',
+    status: 'waiting',
+    ts: Date.now(),
+    navigateOnAccept: true,
+  }
+  musicState.invites = [invite, ...musicState.invites].slice(0, 200)
+  persistAll()
+  sendOutgoing({
+    type: 'listenInvite',
+    inviteId: invite.id,
+    trackId: '',
+    trackName: '',
+    artist: '',
+    status: 'waiting',
+    text: '邀请你一起听歌',
+  }, { targetKind: 'contact', targetId: cid, scheduleReply: false })
+  scheduleOutgoingInviteResponse(invite.id)
+  return invite
+}
+
+export function cancelListenInvite(inviteId) {
+  const invite = musicState.invites.find((item) => item.id === inviteId)
+  if (!invite || invite.status !== 'waiting') return false
+  invite.status = 'cancelled'
+  invite.answeredAt = Date.now()
+  clearTimeout(inviteResponseTimers.get(inviteId))
+  inviteResponseTimers.delete(inviteId)
+  persistAll()
+  return true
+}
+
+export function createMusicInvite(track, contactId = '') {
+  const cid = contactId || currentMusicContactId()
+  if (!cid) return null
+  const invite = {
+    id: `mi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    trackId: track?.id || '',
+    trackName: track?.name || '',
+    artist: track?.artist || '',
+    cover: track?.cover || track?.pic || '',
+    cid,
+    direction: 'incoming',
+    manual: false,
+    status: 'waiting',
+    ts: Date.now(),
+    navigateOnAccept: false,
+  }
+  musicState.invites = [invite, ...musicState.invites].slice(0, 200)
+  receiveIncomingMessage({
+    type: 'listenInvite',
+    inviteId: invite.id,
+    trackId: invite.trackId,
+    trackName: invite.trackName,
+    artist: invite.artist,
+    cover: invite.cover,
+    status: 'waiting',
+    text: '想和你一起听歌',
+    sourceLabels: ['一起听'],
+  }, cid)
+  setTaMusicAction(`${contactMusicName(cid)} 邀请你一起听歌`, cid)
+  persistAll()
+  return invite
+}
+
+export function answerMusicInvite(inviteId, answer = 'accepted') {
+  const invite = musicState.invites.find((item) => item.id === inviteId)
+  if (!invite || invite.status !== 'waiting') return false
+  if (invite.direction === 'outgoing') return false
+  if (answer === 'accepted') return acceptListenInvite(inviteId)
+  invite.status = answer === 'later' ? 'later' : 'declined'
+  invite.answeredAt = Date.now()
+  if (invite.status === 'later') setTaMusicAction(`先放一放 · ${contactMusicName(invite.cid)} 晚点再问`, invite.cid)
+  else setTaMusicAction(`这次没有答应 ${contactMusicName(invite.cid)} 的听歌邀请`, invite.cid)
+  persistAll()
+  return true
+}
+export function endTogetherListening() {
+  musicState.withContactId = ''
+  setTaMusicAction('已结束一起听')
+  persistAll()
+}
+export function clearLyricQuotes() {
+  musicState.lyricQuotes = []
+  persistAll()
 }
 export function enqueueTrack(trackId) {
   if (!trackById(trackId)) return false
@@ -782,7 +1211,7 @@ export function clearMusicHistory() {
   persistAll()
 }
 export function resetMusicSettings() {
-  Object.assign(musicSettings, MUSIC_SETTINGS_DEFAULTS, { floatNudgeTexts: [...MUSIC_SETTINGS_DEFAULTS.floatNudgeTexts] })
+  Object.assign(musicSettings, MUSIC_SETTINGS_DEFAULTS)
   persistAll()
 }
 
@@ -792,3 +1221,127 @@ watch(
   persistAll
 )
 initAudio()
+export async function ensureTrackLyric(trackId) {
+  const track = trackById(trackId)
+  if (!track) return ''
+  if (track.lyric) return track.lyric
+  if (!track.sourceId) return ''
+  musicState.lyricLoading = track.id
+  try {
+    const lyric = await fetchSongLyric(track.sourceId)
+    if (lyric) {
+      track.lyric = lyric
+      persistLibrary()
+    }
+    return lyric
+  } finally {
+    if (musicState.lyricLoading === track.id) musicState.lyricLoading = ''
+  }
+}
+
+export function setMusicVolume(value) {
+  const volume = Math.min(100, Math.max(0, Number(value) || 0))
+  musicSettings.volume = volume
+  if (audio) audio.volume = volume / 100
+  persistAll()
+}
+
+export function removeQueueTrack(trackId) {
+  musicState.queue = musicState.queue.filter((id) => id !== trackId)
+  persistAll()
+}
+
+export function clearQueueTrack(trackId) {
+  removeQueueTrack(trackId)
+}
+
+export function setSleepMinutes(minutes) {
+  const value = Number(minutes) || 0
+  musicState.sleepEnd = false
+  musicState.sleepAt = value > 0 ? Date.now() + value * 60000 : 0
+}
+
+export function setSleepEnd(enabled) {
+  musicState.sleepAt = 0
+  musicState.sleepEnd = Boolean(enabled)
+}
+function lyricLinesFromText(text) {
+  const lines = []
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const stamps = [...raw.matchAll(/\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g)]
+    if (!stamps.length) continue
+    const body = raw.replace(/\[[^\]]+\]/g, '').trim()
+    if (body) lines.push(body)
+  }
+  return lines
+}
+
+function scheduleLyricQuote(track) {
+  clearTimeout(lyricTimer)
+  if (!track || !chance(musicSettings.lyricChance, musicSettings.lyricChanceRandom)) return
+  let last = 0
+  try { last = Number(localStorage.getItem(LAST_LYRIC_KEY)) || 0 } catch {}
+  if (Date.now() - last < 12 * 60000) return
+  lyricTimer = setTimeout(async () => {
+    if (musicState.currentId !== track.id || !musicState.playing) return
+    const cid = currentMusicContactId()
+    if (!cid) return
+    let lyric = track.lyric || ''
+    if (!lyric) lyric = await ensureTrackLyric(track.id)
+    const lines = lyricLinesFromText(lyric)
+    if (!lines.length) return
+    const max = Math.min(4, Math.max(1, Number(musicSettings.lyricMax) || 4))
+    const count = 1 + Math.floor(Math.random() * max)
+    const start = Math.floor(Math.random() * Math.max(1, lines.length - count + 1))
+    const picked = lines.slice(start, start + count)
+    if (!picked.length) return
+    const text = picked.join('\n')
+    musicState.lyricQuotes = [
+      {
+        id: `lq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        trackId: track.id,
+        trackName: track.name,
+        cid,
+        text,
+        ts: Date.now(),
+      },
+      ...musicState.lyricQuotes,
+    ].slice(0, 300)
+    sendIncomingText(text, cid)
+    setTaMusicAction(`${contactMusicName(cid)} 从《${track.name}》里摘了 ${picked.length} 句`, cid)
+    try { localStorage.setItem(LAST_LYRIC_KEY, String(Date.now())) } catch {}
+    persistAll()
+  }, 10000 + Math.random() * 20000)
+}
+
+// 刷新页面后恢复仍在等待答复的“一起听”邀请；联系人回复普通消息时，也有概率直接往聊天里推一首歌。
+musicState.invites
+  .filter((invite) => invite && invite.status === 'waiting' && invite.direction === 'outgoing')
+  .forEach((invite) => scheduleOutgoingInviteResponse(invite.id))
+
+watch(
+  () => chatState.contacts.map((contact) => {
+    const messages = Array.isArray(contact.messages) ? contact.messages : []
+    return `${contact.id}:${messages.length}:${messages[messages.length - 1]?.id || ''}`
+  }).join('|'),
+  (signature, previousSignature) => {
+    if (previousSignature === undefined) {
+      for (const contact of chatState.contacts) {
+        const messages = Array.isArray(contact.messages) ? contact.messages : []
+        chatPushSeen.set(contact.id, messages[messages.length - 1]?.id || '')
+      }
+      return
+    }
+    for (const contact of chatState.contacts) {
+      const messages = Array.isArray(contact.messages) ? contact.messages : []
+      const last = messages[messages.length - 1]
+      if (!last) continue
+      const previous = chatPushSeen.get(contact.id)
+      chatPushSeen.set(contact.id, last.id)
+      if (previous === last.id || last.from !== 'other') continue
+      if (last.type === 'songPush' || last.type === 'listenInvite') continue
+      scheduleChatSongPush(contact.id)
+    }
+  },
+  { immediate: true }
+)

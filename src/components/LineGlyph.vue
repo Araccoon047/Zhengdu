@@ -25,6 +25,7 @@ const iconMarkup = {
   period: `<path d="M12 2s6 5.2 6 11a6 6 0 0 1-12 0c0-5.8 6-11 6-11Z"/><path d="M9 14c1 1.4 2 2 3 2"/>`,
   accounting: `<path d="M4 5h16v14H4z"/><path d="M4 9h16"/><path d="M15 13h3"/><path d="M8 13h4"/>`,
   multi: `<rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 7h.01M8 17h.01M12 7h4M12 17h4"/>`,
+  note: `<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H18v13.5L13.5 21H5z"/><path d="M18 16.5h-4.5V21"/><path d="M8.5 8h6M8.5 11.5h4"/>`,
   photo: `<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m5 18 5-5 3 3 2-2 4 4"/>`,
   location: `<path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.6"/>`,
   gift: `<rect x="3.5" y="9" width="17" height="11" rx="2"/><path d="M3.5 12.5h17M12 9v11"/><path d="M12 9c-1-3-4-3.5-4-1.5S11 9 12 9Zm0 0c1-3 4-3.5 4-1.5S13 9 12 9Z"/>`,
@@ -45,6 +46,7 @@ const iconMarkup = {
   send: `<path d="m3 11 18-8-8 18-2.5-7.5z"/><path d="M10.5 13.5 21 3"/>`,
   monitorQuestion: `<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M9.8 9a2.3 2.3 0 1 1 4.2 1.2c-.6.8-1.5 1-2 1.8"/><path d="M12 14h.01"/>`,
   wishlist: `<path d="m12 3 2.1 5.2L20 10l-5.9 1.8L12 17l-2.1-5.2L4 10l5.9-1.8z"/><path d="M5 18h3M16 18h3M7 21h10"/>`,
+  cards: `<rect x="8" y="3" width="13" height="13" rx="2"/><path d="M16 17v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h2"/>`,
   back: `<path d="m15 18-6-6 6-6"/>`,}
 
 const fallbackMarkup = '<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/>'

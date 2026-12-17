@@ -56,7 +56,31 @@ export function showNativeNotification(title, body) {
 
 export function saveTextFileNatively(filename, mimeType, text) {
   if (!isNativeApp()) return false
-  return Boolean(call('saveTextFile', String(filename), String(mimeType || 'text/plain'), String(text ?? '')))
+  const api = bridge()
+  const payload = String(text ?? '')
+  if (typeof TextEncoder !== 'undefined' && typeof api?.beginTextFile === 'function' && typeof api?.appendTextFileChunk === 'function' && typeof api?.finishTextFile === 'function') {
+    if (api.beginTextFile(String(filename), String(mimeType || 'text/plain')) !== true) return false
+    const chunkSize = 8 * 1024
+    let offset = 0
+    while (offset < payload.length) {
+      let end = Math.min(payload.length, offset + chunkSize)
+      const last = payload.charCodeAt(end - 1)
+      if (end < payload.length && last >= 0xD800 && last <= 0xDBFF) end -= 1
+      if (end <= offset) end = Math.min(payload.length, offset + chunkSize)
+      const bytes = new TextEncoder().encode(payload.slice(offset, end))
+      let binary = ''
+      for (let index = 0; index < bytes.length; index += 4096) {
+        binary += String.fromCharCode(...bytes.subarray(index, Math.min(bytes.length, index + 4096)))
+      }
+      if (api.appendTextFileChunk(btoa(binary)) !== true) {
+        api.cancelTextFile?.()
+        return false
+      }
+      offset = end
+    }
+    return api.finishTextFile() === true
+  }
+  return Boolean(call('saveTextFile', String(filename), String(mimeType || 'text/plain'), payload))
 }
 
 export function canCustomizeLauncherIcon() {
@@ -102,18 +126,18 @@ if (typeof window !== 'undefined' && !window.__zhengduNativeJsonResponse) {
 
 export function requestNativeJson(url, headers, body) {
   if (!isNativeApp()) return Promise.reject(new Error('原生网络桥接不可用'))
-  const requestId = `ai-${Date.now()}-${++nativeJsonSequence}`
+  const requestId = `req-${Date.now()}-${++nativeJsonSequence}`
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingNativeJson.delete(requestId)
-      reject(new Error('AI 请求超时，请检查网络或接口地址'))
+      reject(new Error('网络请求超时，请检查网络或接口地址'))
     }, 50000)
     pendingNativeJson.set(requestId, { resolve, reject, timer })
     const sent = call('requestJson', requestId, String(url), JSON.stringify(headers || {}), String(body || ''))
     if (sent === undefined) {
       clearTimeout(timer)
       pendingNativeJson.delete(requestId)
-      reject(new Error('无法发起原生 AI 请求'))
+      reject(new Error('无法发起原生网络请求'))
     }
   })
 }

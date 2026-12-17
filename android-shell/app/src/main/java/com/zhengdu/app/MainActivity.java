@@ -27,7 +27,12 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -39,12 +44,16 @@ public class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 4101;
     private static final int APP_PERMISSION_REQUEST = 4102;
     private static final int WEB_PERMISSION_REQUEST = 4103;
+    private static final int EXPORT_FILE_REQUEST = 4104;
 
     private WebView webView;
     private FrameLayout rootView;
 
     private ValueCallback<Uri[]> pendingFileCallback;
     private PermissionRequest pendingWebPermission;
+    private String pendingExportName = "";
+    private String pendingExportMime = "application/json";
+    private File pendingExportFile = null;
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -341,9 +350,73 @@ public class MainActivity extends Activity {
         }
     }
 
+    public boolean openExportFileDialog(String filename, String mimeType, String content) {
+        try {
+            File temp = File.createTempFile("zhengdu-export-", ".json", getCacheDir());
+            try (FileOutputStream stream = new FileOutputStream(temp)) {
+                stream.write(String.valueOf(content == null ? "" : content).getBytes(StandardCharsets.UTF_8));
+            }
+            return openExportFileDialog(filename, mimeType, temp);
+        } catch (Exception error) {
+            toast("准备备份文件失败");
+            return false;
+        }
+    }
+
+    public boolean openExportFileDialog(String filename, String mimeType, File sourceFile) {
+        pendingExportName = filename == null || filename.trim().isEmpty() ? "zhengdu-backup.json" : filename.trim();
+        pendingExportMime = mimeType == null || mimeType.trim().isEmpty() ? "application/json" : mimeType.trim();
+        pendingExportFile = sourceFile;
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType(pendingExportMime);
+            intent.putExtra(Intent.EXTRA_TITLE, pendingExportName);
+            startActivityForResult(intent, EXPORT_FILE_REQUEST);
+            toast("请选择保存位置");
+            return true;
+        } catch (Exception error) {
+            deletePendingExportFile();
+            toast("无法打开文件保存窗口");
+            return false;
+        }
+    }
+
+    private void deletePendingExportFile() {
+        if (pendingExportFile != null) pendingExportFile.delete();
+        pendingExportFile = null;
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == EXPORT_FILE_REQUEST) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                deletePendingExportFile();
+                toast("已取消保存");
+                return;
+            }
+            if (pendingExportFile == null || !pendingExportFile.exists()) {
+                toast("备份临时文件不存在");
+                deletePendingExportFile();
+                return;
+            }
+            Uri target = data.getData();
+            try (InputStream input = new FileInputStream(pendingExportFile);
+                 OutputStream output = getContentResolver().openOutputStream(target, "wt")) {
+                if (output == null) throw new IllegalStateException("无法打开目标文件");
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+                output.flush();
+                toast("备份已保存");
+            } catch (Exception error) {
+                toast("保存备份失败，请更换保存位置后重试");
+            } finally {
+                deletePendingExportFile();
+            }
+            return;
+        }
         if (requestCode != FILE_CHOOSER_REQUEST) return;
         if (pendingFileCallback == null) return;
         Uri[] results = null;

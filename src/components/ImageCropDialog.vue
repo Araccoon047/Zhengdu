@@ -281,7 +281,7 @@ onUnmounted(() => {
 .crop-layer {
   position: fixed;
   inset: 0;
-  z-index: 200;
+  z-index: 460;
   display: grid;
   place-items: center;
   padding: 18px;
@@ -333,9 +333,11 @@ onUnmounted(() => {
   flex: none;
   width: 34px;
   height: 34px;
-  border: 1px solid var(--theme-border);
-  border-radius: 50%;
-  background: #ffffff;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--theme-primary);
   font-size: 18px;
   line-height: 1;

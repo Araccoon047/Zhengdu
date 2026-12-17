@@ -41,6 +41,11 @@ public class NativeBridge {
 
     private final MainActivity activity;
     private final WebView webView;
+    private File pendingTextTempFile = null;
+    private OutputStream pendingTextFile = null;
+    private String pendingTextFileName = "zhengdu-backup.json";
+    private String pendingTextFileMime = "application/json";
+    private boolean pendingTextFileActive = false;
 
     NativeBridge(MainActivity activity, WebView webView) {
         this.activity = activity;
@@ -54,7 +59,7 @@ public class NativeBridge {
 
     @JavascriptInterface
     public String getAppVersion() {
-        return "Zhengdu2.0.2";
+        return "Zhengdu3.0";
     }
 
     @JavascriptInterface
@@ -147,43 +152,74 @@ public class NativeBridge {
     }
 
     @JavascriptInterface
-    public boolean saveTextFile(String filename, String mimeType, String content) {
-        String safeName = sanitizeFilename(filename);
+    public synchronized boolean beginTextFile(String filename, String mimeType) {
+        closeTextFile();
         try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                ContentResolver resolver = activity.getContentResolver();
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
-                values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType == null ? "application/json" : mimeType);
-                values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/争渡备份");
-                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-                Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                if (uri == null) return false;
-                try (OutputStream stream = resolver.openOutputStream(uri)) {
-                    if (stream == null) return false;
-                    stream.write(String.valueOf(content).getBytes(StandardCharsets.UTF_8));
-                    stream.flush();
-                }
-                values.clear();
-                values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                resolver.update(uri, values, null, null);
-                toast("备份已保存到下载/争渡备份");
-                return true;
-            }
-
-            File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-            File directory = new File(downloads, "争渡备份");
-            if (!directory.exists() && !directory.mkdirs()) return false;
-            File target = new File(directory, safeName);
-            try (FileOutputStream stream = new FileOutputStream(target)) {
-                stream.write(String.valueOf(content).getBytes(StandardCharsets.UTF_8));
-            }
-            toast("备份已保存到下载/争渡备份");
+            pendingTextTempFile = File.createTempFile("zhengdu-export-", ".json", activity.getCacheDir());
+            pendingTextFile = new FileOutputStream(pendingTextTempFile);
+            pendingTextFileName = sanitizeFilename(filename);
+            pendingTextFileMime = mimeType == null || mimeType.trim().isEmpty() ? "application/json" : mimeType.trim();
+            pendingTextFileActive = true;
             return true;
         } catch (Exception error) {
-            toast("保存备份失败，请检查存储权限");
+            closeTextFile();
             return false;
         }
+    }
+
+    @JavascriptInterface
+    public synchronized boolean appendTextFileChunk(String chunk) {
+        if (!pendingTextFileActive) return false;
+        try {
+            pendingTextFile.write(Base64.decode(chunk == null ? "" : chunk, Base64.DEFAULT));
+            return true;
+        } catch (Exception error) {
+            closeTextFile();
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public synchronized boolean finishTextFile() {
+        if (!pendingTextFileActive) return false;
+        pendingTextFileActive = false;
+        String filename = pendingTextFileName;
+        String mimeType = pendingTextFileMime;
+        File tempFile = pendingTextTempFile;
+        try {
+            if (pendingTextFile != null) pendingTextFile.close();
+        } catch (Exception ignored) {
+        }
+        pendingTextFile = null;
+        pendingTextTempFile = null;
+        if (tempFile == null || !tempFile.exists()) return false;
+        activity.runOnUiThread(() -> activity.openExportFileDialog(filename, mimeType, tempFile));
+        return true;
+    }
+
+    @JavascriptInterface
+    public synchronized void cancelTextFile() {
+        closeTextFile();
+    }
+
+    private synchronized void closeTextFile() {
+        pendingTextFileActive = false;
+        if (pendingTextFile != null) {
+            try {
+                pendingTextFile.close();
+            } catch (Exception ignored) {
+            }
+        }
+        pendingTextFile = null;
+        if (pendingTextTempFile != null) pendingTextTempFile.delete();
+        pendingTextTempFile = null;
+    }
+
+    @JavascriptInterface
+    public boolean saveTextFile(String filename, String mimeType, String content) {
+        String safeName = sanitizeFilename(filename);
+        activity.runOnUiThread(() -> activity.openExportFileDialog(safeName, mimeType, content));
+        return true;
     }
 
     @JavascriptInterface

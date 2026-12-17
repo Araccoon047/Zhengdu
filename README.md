@@ -134,3 +134,8 @@ npm run build    # 输出 dist-web/
 - 短信输入框为了放下右侧「+」，隐藏了文档原有的 `.echoes-input-area::before` 右侧装饰图；输入区的白底、蓝色虚线、`#f0f9ff` 输入框样式原样保留。
 - 文档 CSS 里引用的海豹 / 装饰图来自 `s1.imagehub.cc`，需要联网才会显示。
 - 音频全部由 `tools/gen_audio.py` 用正弦波合成，无版权问题。
+
+
+## 功能来源
+
+- 撤回消息交互与核心撤回算法、引用逻辑参考并移植自言序字卡 · 作者 @言序（小红书 1842523578，抖音 58334080131）。原项目：https://github.com/yanxu233/jinzhierchuanyanzika

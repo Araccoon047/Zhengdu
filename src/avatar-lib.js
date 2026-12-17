@@ -1,10 +1,12 @@
 import { settings } from './settings'
-import { updateContact, primaryContact } from './chat'
+import { updateContact, contactById, primaryContact } from './chat'
 
 // 头像库存储键
 const TA_LIB_KEY = 'zhengdu_avatar_ta_lib_v1'
 const ME_LIB_KEY = 'zhengdu_avatar_me_lib_v1'
+const CONTACT_LIBS_KEY = 'zhengdu_avatar_contact_libs_v1'
 const RUNTIME_KEY = 'zhengdu_avatar_runtime_v1'
+let preferredContactId = ''
 
 function loadJson(key, fallback) {
   try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v ?? fallback } catch { return fallback }
@@ -30,16 +32,72 @@ function hitChance() {
 }
 
 // ---------- 两个库的读写 ----------
+function filterAvatarList(value) {
+  return Array.isArray(value) ? value.filter((x) => typeof x === 'string' && x) : []
+}
+function contactLibs() {
+  const value = loadJson(CONTACT_LIBS_KEY, {})
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+}
+function saveContactLibs(value) { saveJson(CONTACT_LIBS_KEY, value) }
+function isPrimaryAvatarContact(contactId = '') {
+  const cid = String(contactId || '')
+  return Boolean(cid && cid === primaryContact()?.id)
+}
+
 export function getTaLib() {
-  const v = loadJson(TA_LIB_KEY, [])
-  return Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []
+  return filterAvatarList(loadJson(TA_LIB_KEY, []))
 }
 export function getMeLib() {
-  const v = loadJson(ME_LIB_KEY, [])
-  return Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []
+  return filterAvatarList(loadJson(ME_LIB_KEY, []))
 }
 function setTaLib(list) { saveJson(TA_LIB_KEY, list) }
 function setMeLib(list) { saveJson(ME_LIB_KEY, list) }
+
+export function getContactAvatarLib(contactId = '') {
+  const cid = String(contactId || '')
+  if (!cid || isPrimaryAvatarContact(cid)) return getTaLib()
+  return filterAvatarList(contactLibs()[cid])
+}
+export function addToContactAvatarLib(contactId = '', src = '') {
+  const cid = String(contactId || '')
+  if (!src) return false
+  if (!cid || isPrimaryAvatarContact(cid)) return addToTaLib(src)
+  const libs = contactLibs()
+  const list = getContactAvatarLib(cid).filter((x) => x !== src)
+  list.unshift(src)
+  libs[cid] = list.slice(0, 60)
+  saveContactLibs(libs)
+  return true
+}
+export function removeFromContactAvatarLib(contactId = '', index = -1) {
+  const cid = String(contactId || '')
+  if (!cid || isPrimaryAvatarContact(cid)) return removeFromTaLib(index)
+  const libs = contactLibs()
+  const list = getContactAvatarLib(cid)
+  if (index < 0 || index >= list.length) return false
+  list.splice(index, 1)
+  if (list.length) libs[cid] = list
+  else delete libs[cid]
+  saveContactLibs(libs)
+  return true
+}
+export function applyContactAvatar(contactId = '', src = '') {
+  const cid = String(contactId || primaryContact()?.id || '')
+  const contact = cid ? contactById(cid) : null
+  if (contact && typeof src === 'string') updateContact(cid, { avatarImage: src })
+  if ((!cid || isPrimaryAvatarContact(cid)) && typeof settings.anniversaryAvatarA === 'string') {
+    settings.anniversaryAvatarA = src
+  }
+}
+export function setAvatarLibTargetContact(contactId = '') {
+  preferredContactId = String(contactId || '')
+}
+export function consumeAvatarLibTargetContact() {
+  const id = preferredContactId
+  preferredContactId = ''
+  return id
+}
 
 /** 上传头像进库（去重，最多 60 张） */
 export function addToTaLib(src) {

@@ -11,6 +11,10 @@ import { dictionaryEntriesFor } from './dictionary-cards'
 import { isNativeApp, nativeNotificationPermission, requestNativePermissions, showNativeNotification } from './native-bridge'
 import { SYSTEM_GIFT_GROUPS, SYSTEM_GIFT_NAMES, randomItem as randomGiftItem } from './gift-data'
 import { isSystemCardGroupDeleted, systemCategoryTexts } from './system-card-pool'
+import { applyRecallState, isRecallableMessage, isRecallableType } from './recall'
+import { buildQuoteFields, findLatestQuoteTarget } from './quote'
+import { attachCallConnected, createCallLog, finalizeCallLog, snapshotCallLog } from './call-log'
+import { marketCatalog, recordGiftBox } from './market-store'
 
 const STORAGE_KEY = 'zhengdu_sms_v1'
 const GROUPS_KEY = 'zhengdu_groups_v1'
@@ -39,6 +43,31 @@ function themeAwareColor(value, fallback = 'var(--theme-primary)') {
   if (!color || LEGACY_BLUE_COLORS.has(color.toLowerCase())) return fallback
   return color
 }
+function normalizeMessageRecord(message, index = 0, seenIds = null) {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return null
+  const rawId = message.id === undefined || message.id === null ? '' : String(message.id).trim()
+  let id = rawId || makeId(`m${index}-`)
+  if (seenIds) {
+    if (!id || seenIds.has(id)) id = makeId(`m${index}-`)
+    seenIds.add(id)
+  }
+  const rawStamp = Number(message.createdAt)
+  return {
+    ...message,
+    id,
+    createdAt: Number.isFinite(rawStamp) && rawStamp > 0 ? rawStamp : Date.now(),
+    time: typeof message.time === 'string' ? message.time : '',
+  }
+}
+
+function normalizeMessageList(messages) {
+  if (!Array.isArray(messages)) return []
+  const seenIds = new Set()
+  return messages
+    .map((message, index) => normalizeMessageRecord(message, index, seenIds))
+    .filter((message) => message && message.type !== 'interaction')
+}
+
 function normalizeContact(contact, index = 0, legacy = false) {
   const source = contact || {}
   const sourceGroups = Array.isArray(source.cardGroups)
@@ -74,6 +103,7 @@ function normalizeContact(contact, index = 0, legacy = false) {
         id: typeof card === 'object' && card?.id ? card.id : makeId('card'),
         text: text.trim(),
         groupId,
+        off: card?.off === true,
       }
     })
     .filter(Boolean)
@@ -108,7 +138,11 @@ function normalizeContact(contact, index = 0, legacy = false) {
       (legacy && index === 0 ? settings.chatBackground || '' : ''),
     chatBackgroundOpacity: clampOpacity(source.chatBackgroundOpacity),
     momentsCover: source.momentsCover || '',
-    momentsCoverOpacity: 100,
+    momentsCoverOpacity: clampOpacity(source.momentsCoverOpacity, 100),
+    momentsCoverFit: source.momentsCoverFit === 'contain' ? 'contain' : 'cover',
+    momentsCoverPosY: Math.max(0, Math.min(100, Number(source.momentsCoverPosY ?? 50) || 0)),
+    momentsName: String(source.momentsName || '').trim().slice(0, 24),
+    momentsAvatar: String(source.momentsAvatar || ''),
     cardGroups,
     cards,
     stickers: Array.isArray(source.stickers) ? source.stickers : [],
@@ -122,9 +156,7 @@ function normalizeContact(contact, index = 0, legacy = false) {
       : 'default',
     backstory: source.backstory || '',
     // 互动卡功能已下线，历史里的 interaction 消息直接丢弃，避免聊天里留下空白气泡
-    messages: Array.isArray(source.messages)
-      ? source.messages.filter((message) => message?.type !== 'interaction')
-      : [],
+    messages: normalizeMessageList(source.messages),
     pinned: Boolean(source.pinned),
     muted: Boolean(source.muted),
   }
@@ -160,7 +192,7 @@ function normalizeGroup(group) {
     color: themeAwareColor(source.color, 'var(--theme-accent)'),
     chatBackground: source.chatBackground || '',
     chatBackgroundOpacity: clampOpacity(source.chatBackgroundOpacity),
-    messages: Array.isArray(source.messages) ? source.messages : [],
+    messages: normalizeMessageList(source.messages),
     pinned: Boolean(source.pinned),
     muted: Boolean(source.muted),
     createdAt: source.createdAt || Date.now(),
@@ -387,6 +419,7 @@ function pushToast(conversation, text) {
     avatarImage: conversation.avatarImage,
     color: conversation.color,
     text,
+    createdAt: Date.now(),
   }
   clearTimeout(notificationTimer)
   const id = chatState.notification.id
@@ -454,6 +487,7 @@ export function showAppNotice(notice = {}) {
     avatarImage: String(notice.avatarImage || ''),
     color: String(notice.color || 'var(--theme-primary)'),
     text,
+    createdAt: Date.now(),
   }
   clearTimeout(notificationTimer)
   const id = chatState.notification.id
@@ -502,7 +536,9 @@ function scheduleContactHangup() {
   const auto = settings.contactAutoSettings?.[current.contactId] || {}
   if (auto.forbidContactHangup === true) return
   if (!chancePercent(auto.contactHangupChance, 30, auto.contactHangupChanceRandom)) return
-  const delay = 2000 + Math.random() * 3600000
+  const minMinutes = Math.max(1, Number(auto.callMinMinutes) || 1)
+  const maxMinutes = Math.max(minMinutes, Number(auto.callMaxMinutes) || minMinutes)
+  const delay = minMinutes * 60000 + Math.random() * (maxMinutes - minMinutes) * 60000
   callHangupTimer = setTimeout(() => {
     callHangupTimer = null
     if (!chatState.call || chatState.call.status !== '通话中') return
@@ -553,27 +589,34 @@ function scheduleOutgoingCallConnect(delay = 1400) {
     callConnectTimer = null
     if (!chatState.call || chatState.call.direction !== 'outgoing') return
     if (chatState.call.status !== '正在呼叫…') return
+    const connectedAt = Date.now()
     chatState.call.status = '通话中'
-    startCallClock(Date.now())
+    attachCallConnected(chatState.call.log, contactById(chatState.call.contactId), { now: connectedAt })
+    startCallClock(connectedAt)
     scheduleContactHangup()
   }, Math.max(0, delay))
 }
 
-function appendCallBubbles(contact, kind, seconds, outcome) {
+function appendCallBubbles(contact, kind, seconds, outcome, log = null) {
   if (!contact) return
   const reading = isReading(contact)
   const time = nowHM()
-  const createdAt = Date.now()
+  const createdAt = Number(log?.endAt) || Date.now()
   const label = callKindLabel(kind)
   const result =
     outcome === 'declined'
       ? '对方已拒绝'
       : outcome === 'cancelled'
         ? '已取消'
-        : outcome === 'missed'
-          ? '未接听'
-          : formatCallDuration(seconds)
+        : outcome === 'busy'
+          ? '对方忙线'
+          : outcome === 'missed'
+            ? '未接听'
+            : outcome === 'drop'
+              ? '异常结束'
+              : formatCallDuration(seconds)
   const text = `${label} · ${result}`
+  const callMeta = snapshotCallLog(log)
   contact.messages.push(
     {
       id: makeId('call-me'),
@@ -583,6 +626,7 @@ function appendCallBubbles(contact, kind, seconds, outcome) {
       time,
       createdAt,
       read: true,
+      ...(callMeta ? { call: callMeta } : {}),
     },
     {
       id: makeId('call-other'),
@@ -592,6 +636,7 @@ function appendCallBubbles(contact, kind, seconds, outcome) {
       time,
       createdAt,
       read: reading,
+      ...(callMeta ? { call: snapshotCallLog(callMeta) } : {}),
     }
   )
   saveContacts()
@@ -607,10 +652,17 @@ function finishCall(outcome, initiator = 'user') {
   const contact = contactById(current.contactId)
   const seconds = current.seconds
   const kind = current.kind
+  const endedAt = Date.now()
+  const callLog = finalizeCallLog(
+    current.log,
+    outcome,
+    outcome === 'completed' ? Math.max(0, Math.round(seconds * 1000)) : 0,
+    { endedAt }
+  )
   clearCallTimers()
   chatState.call = null
   clearSavedCallSession()
-  appendCallBubbles(contact, kind, seconds, outcome)
+  appendCallBubbles(contact, kind, seconds, outcome, callLog)
   return true
 }
 
@@ -626,35 +678,55 @@ export function startOutgoingCall(kind) {
   if (!contact || chatState.call) return false
   clearCallTimers()
   clearSavedCallSession()
+  const startedAt = Date.now()
+  const callMode = kind === 'video' ? 'video' : 'voice'
   chatState.call = {
-    kind: kind === 'video' ? 'video' : 'voice',
+    kind: callMode,
     direction: 'outgoing',
     status: '正在呼叫…',
     contactId: contact.id,
     seconds: 0,
-    startedAt: Date.now(),
+    startedAt,
     connectedAt: null,
     expanded: true,
+    log: createCallLog({ cid: contact.id, mode: callMode, incoming: false, startedAt }),
   }
   saveCallSession()
 
   const auto = autoForContact(contact)
-
-  // 1. 对方拒接
-  if (auto.allowReject === true && chancePercent(auto.rejectChance, 0, auto.rejectChanceRandom)) {
+  const weighted = (value, fallback, random) => random ? Math.random() * 100 : Math.max(0, Number(value ?? fallback))
+  const outcomes = [
+    ['answer', Math.max(0, Number(auto.callAnswerChance ?? 70))],
+    ['reject', auto.allowReject !== false ? weighted(auto.rejectChance, 30, auto.rejectChanceRandom) : 0],
+    ['miss', auto.noAnswerEnd !== false ? weighted(auto.noAnswerChance, 30, auto.noAnswerChanceRandom) : 0],
+    ['busy', Math.max(0, Number(auto.callBusyChance ?? 0))],
+  ]
+  const total = outcomes.reduce((sum, item) => sum + item[1], 0)
+  let outcome = 'answer'
+  if (total > 0) {
+    let roll = Math.random() * total
+    for (const [key, weight] of outcomes) {
+      if (weight <= 0) continue
+      if (roll < weight) { outcome = key; break }
+      roll -= weight
+    }
+  }
+  if (outcome === 'reject') {
     callConnectTimer = setTimeout(() => finishCall('declined'), 900)
     return true
   }
-
-  // 2. 无人接听：联系人在「无人接听时长」内未接电话 → 记为未接听
-  if (auto.noAnswerEnd === true && chancePercent(auto.noAnswerChance, 30, auto.noAnswerChanceRandom)) {
+  if (outcome === 'busy') {
+    callConnectTimer = setTimeout(() => finishCall('busy'), 900)
+    return true
+  }
+  if (outcome === 'miss') {
     const limitMs = Math.max(1, Number(auto.noAnswerSeconds) || 30) * 1000
     callConnectTimer = setTimeout(() => finishCall('missed'), limitMs)
     return true
   }
-
-  // 3. 否则接通
-  scheduleOutgoingCallConnect()
+  const ringMin = Math.max(1, Number(auto.callRingMinSeconds) || 5)
+  const ringMax = Math.max(ringMin, Number(auto.callRingMaxSeconds) || ringMin)
+  scheduleOutgoingCallConnect((ringMin + Math.random() * (ringMax - ringMin)) * 1000)
   return true
 }
 
@@ -718,7 +790,7 @@ export function startIncomingGroupCall(groupId, memberId, kind = 'voice') {
   const caller = contactById(memberId)
   if (!group || !caller || !group.memberIds.includes(caller.id) || chatState.call) return false
   const auto = autoForContact(caller)
-  if (auto.callsAllowed === false) return false
+  if (auto.callsAllowed === false || auto.callIncomingEnabled === false) return false
   clearCallTimers()
   clearSavedCallSession()
   chatState.call = {
@@ -804,18 +876,21 @@ export function startIncomingCall(contactId, kind) {
   const contact = contactById(contactId)
   if (!contact || chatState.call) return false
   const auto = autoForContact(contactId)
-  if (auto.callsAllowed === false) return false
+  if (auto.callsAllowed === false || auto.callIncomingEnabled === false) return false
   clearCallTimers()
   clearSavedCallSession()
+  const startedAt = Date.now()
+  const callMode = kind === 'video' ? 'video' : 'voice'
   chatState.call = {
-    kind: kind === 'video' ? 'video' : 'voice',
+    kind: callMode,
     direction: 'incoming',
     status: '邀请你通话',
     contactId: contact.id,
     seconds: 0,
-    startedAt: Date.now(),
+    startedAt,
     connectedAt: null,
     expanded: true,
+    log: createCallLog({ cid: contact.id, mode: callMode, incoming: true, startedAt }),
   }
   saveCallSession()
   announce(contact, `${callKindLabel(chatState.call.kind)}邀请`)
@@ -833,8 +908,10 @@ export function answerIncomingCall() {
     joinGroupCall()
     return true
   }
+  const connectedAt = Date.now()
   chatState.call.status = '通话中'
-  startCallClock(Date.now())
+  attachCallConnected(chatState.call.log, contactById(chatState.call.contactId), { now: connectedAt, incoming: true })
+  startCallClock(connectedAt)
   scheduleContactHangup()
   return true
 }
@@ -883,9 +960,19 @@ function restoreCallSession() {
     }
 
     const startedAt = Number(saved.startedAt) || Date.now()
+    const restoredMode = saved.kind === 'video' ? 'video' : 'voice'
+    const restoredDirection = saved.direction === 'incoming' ? 'incoming' : 'outgoing'
+    const restoredLog = saved.log && typeof saved.log === 'object'
+      ? saved.log
+      : createCallLog({
+          cid: saved.contactId,
+          mode: restoredMode,
+          incoming: restoredDirection === 'incoming',
+          startedAt,
+        })
     const restored = {
-      kind: saved.kind === 'video' ? 'video' : 'voice',
-      direction: saved.direction === 'incoming' ? 'incoming' : 'outgoing',
+      kind: restoredMode,
+      direction: restoredDirection,
       status: typeof saved.status === 'string' ? saved.status : '正在呼叫…',
       contactId: saved.contactId,
       seconds: Math.max(0, Number(saved.seconds) || 0),
@@ -897,12 +984,14 @@ function restoreCallSession() {
       participantIds: Array.isArray(saved.participantIds) ? saved.participantIds : [],
       joinedMemberIds: Array.isArray(saved.joinedMemberIds) ? saved.joinedMemberIds : [],
       userJoined: saved.userJoined !== false,
+      log: restoredLog,
     }
     chatState.call = restored
 
     if (restored.status === '通话中') {
       const connectedAt = restored.connectedAt || startedAt + 1400
       restored.connectedAt = connectedAt
+      if (!restoredLog.connAt) attachCallConnected(restoredLog, contactById(restored.contactId), { now: connectedAt, incoming: restored.direction === 'incoming' })
       startCallClock(connectedAt)
       scheduleContactHangup()
       return
@@ -912,6 +1001,7 @@ function restoreCallSession() {
       const connectAt = startedAt + 1400
       if (Date.now() >= connectAt) {
         restored.status = '通话中'
+        if (!restoredLog.connAt) attachCallConnected(restoredLog, contactById(restored.contactId), { now: connectAt, incoming: false })
         startCallClock(connectAt)
         scheduleContactHangup()
       } else {
@@ -933,16 +1023,20 @@ function clampInterval(value, fallback) {
   return Math.min(1440, Math.max(1, n))
 }
 
-export function nextProactiveDelayMinutes() {
+export function nextProactiveDelayMinutes(contact = primaryContact()) {
+  const auto = contact ? autoForContact(contact) : {}
   if (settings.randomInterval) {
     return 1 + Math.floor(Math.random() * 1440)
   }
-  let min = clampInterval(settings.minInterval, 5)
-  let max = clampInterval(settings.maxInterval, 60)
+  let min = clampInterval(auto.proactiveMinMinutes ?? settings.minInterval, 5)
+  let max = clampInterval(auto.proactiveMaxMinutes ?? settings.maxInterval, 60)
   if (min > max) [min, max] = [max, min]
+  if (auto.proactiveLongInterval) {
+    min = Math.max(60, min)
+    max = Math.max(min, 180)
+  }
   return min + Math.floor(Math.random() * (max - min + 1))
 }
-
 const SYSTEM_CARD_GROUPS = (() => {
   const category = (systemCardsData.categories || []).find((item) => item.key === 'main')
   return (category?.groups || []).map((group, index) => ({
@@ -972,6 +1066,110 @@ function chancePercent(value, fallback = 0, random = false) {
   return Math.random() * 100 < percent
 }
 
+function scheduleRecallResend(contact, message, auto = autoForContact(contact)) {
+  if (!contact || !message || !chancePercent(auto?.recallResendChance, 35, auto?.recallResendChanceRandom)) return
+  const timer = setTimeout(() => {
+    replyTimers.delete(timer)
+    const liveContact = contactById(contact.id)
+    if (!liveContact) return
+    const [batch] = drawReplyBatches(liveContact, { messageMin: 1, messageMax: 1 })
+    const text = batch?.text || (message.text && message.text !== '[表情包]' ? message.text : '……')
+    if (!text) return
+    const reading = isReading(liveContact)
+    liveContact.messages.push({
+      id: makeId('again'),
+      from: 'other',
+      type: 'text',
+      text,
+      time: nowHM(),
+      createdAt: Date.now(),
+      read: reading,
+      quote: null,
+      sourceLabels: batch?.sourceLabels || [],
+      sourceGroup: (batch?.sourceLabels || []).at(-1) || '',
+      sentAgain: true,
+    })
+    saveContacts()
+    refreshUnread()
+    if (!reading) announce(liveContact, text)
+  }, 600 + Math.random() * 1200)
+  replyTimers.add(timer)
+}
+
+function scheduleGroupRecallResend(group, member, message, auto = autoForContact(member)) {
+  if (!group || !member || !message || !chancePercent(auto?.recallResendChance, 35, auto?.recallResendChanceRandom)) return
+  const timer = setTimeout(() => {
+    replyTimers.delete(timer)
+    const liveGroup = groupById(group.id)
+    const liveMember = contactById(member.id)
+    if (!liveGroup || !liveMember) return
+    const [batch] = drawReplyBatches(liveMember, { messageMin: 1, messageMax: 1 })
+    const text = batch?.text || (message.text && message.text !== '[表情包]' ? message.text : '……')
+    if (!text) return
+    const reading = isReading(liveGroup)
+    liveGroup.messages.push({
+      id: makeId('gr-again'),
+      from: 'other',
+      type: 'text',
+      text,
+      time: nowHM(),
+      createdAt: Date.now(),
+      read: reading,
+      quote: null,
+      sourceLabels: batch?.sourceLabels || [],
+      sourceGroup: (batch?.sourceLabels || []).at(-1) || '',
+      senderId: liveMember.id,
+      senderName: contactDisplayName(liveMember),
+      senderAvatar: liveMember.avatar,
+      senderAvatarImage: liveMember.avatarImage,
+      senderAvatarFrame: liveMember.avatarFrame,
+      senderAvatarFrameOffsetX: liveMember.avatarFrameOffsetX,
+      senderAvatarFrameOffsetY: liveMember.avatarFrameOffsetY,
+      senderAvatarFrameScale: liveMember.avatarFrameScale,
+      senderColor: liveMember.color,
+      sentAgain: true,
+    })
+    saveGroups()
+    refreshUnread()
+    if (!reading) announce(liveGroup, contactDisplayName(liveMember) + '：' + text)
+  }, 600 + Math.random() * 1200)
+  replyTimers.add(timer)
+}
+
+function scheduleIncomingRecall(contact, message, auto = autoForContact(contact)) {
+  if (!contact || !isRecallableMessage(message)) return
+  if (!chancePercent(auto?.recallChance, 15, auto?.recallChanceRandom)) return
+  const timer = setTimeout(() => {
+    replyTimers.delete(timer)
+    const liveContact = contactById(contact.id)
+    if (!liveContact) return
+    const liveMessage = liveContact.messages.find((item) => item.id === message.id)
+    if (!liveMessage || liveMessage.from !== 'other' || liveMessage.recalled) return
+    if (!applyRecallState(liveContact, liveMessage)) return
+    saveContacts()
+    refreshUnread()
+    scheduleRecallResend(liveContact, liveMessage, auto)
+  }, 1500 + Math.random() * 2000)
+  replyTimers.add(timer)
+}
+
+function scheduleGroupIncomingRecall(group, member, message, auto = autoForContact(member)) {
+  if (!group || !member || !isRecallableMessage(message)) return
+  if (!chancePercent(auto?.recallChance, 15, auto?.recallChanceRandom)) return
+  const timer = setTimeout(() => {
+    replyTimers.delete(timer)
+    const liveGroup = groupById(group.id)
+    if (!liveGroup) return
+    const liveMessage = liveGroup.messages.find((item) => item.id === message.id)
+    if (!liveMessage || liveMessage.from !== 'other' || liveMessage.recalled) return
+    if (!applyRecallState(liveGroup, liveMessage)) return
+    saveGroups()
+    refreshUnread()
+    scheduleGroupRecallResend(liveGroup, member, liveMessage, auto)
+  }, 1500 + Math.random() * 2000)
+  replyTimers.add(timer)
+}
+
 function randomCount(minValue, maxValue, fallbackMin = 1, fallbackMax = 1) {
   const min = Math.max(1, Math.round(Number(minValue) || fallbackMin))
   const max = Math.max(min, Math.round(Number(maxValue) || Math.max(min, fallbackMax)))
@@ -995,7 +1193,7 @@ function customCardsForContact(contact) {
   const locked = lockedCustomGroupIds(contact)
   return source
     .filter((card) => {
-      if (typeof card === 'object' && card?.groupId === 'gift') return false
+      if (typeof card === 'object' && (card?.groupId === 'gift' || card?.off === true)) return false
       if (!locked.size || typeof card === 'string') return true
       return !locked.has(card?.groupId)
     })
@@ -1011,18 +1209,21 @@ function systemCardsForContact() {
   const lockedList = Array.isArray(settings.systemLockedCardGroups) ? settings.systemLockedCardGroups : []
   const deletedList = Array.isArray(settings.systemDeletedCardGroups) ? settings.systemDeletedCardGroups : []
   const hiddenList = Array.isArray(settings.systemHiddenCardIds) ? settings.systemHiddenCardIds : []
+  const disabledList = Array.isArray(settings.systemDisabledCardIds) ? settings.systemDisabledCardIds : []
   const edits = settings.systemCardEdits || {}
-  const customList = (settings.systemCustomCards || []).filter((card) => card?.categoryKey === 'main' && !hiddenList.includes(card.id) && !isSystemCardGroupDeleted('main', Number(card.groupIndex)))
+  const customList = (settings.systemCustomCards || []).filter((card) => card?.categoryKey === 'main' && card?.off !== true && !hiddenList.includes(card.id) && !disabledList.includes(card.id) && !isSystemCardGroupDeleted('main', Number(card.groupIndex)))
   const cacheKey = [
     lockedList.join('|'),
     deletedList.join('|'),
     hiddenList.join('|'),
+    disabledList.join('|'),
     JSON.stringify(edits),
     JSON.stringify(customList),
   ].join('::')
   if (cacheKey === systemCardPoolCacheKey) return systemCardPoolCache
   const locked = new Set(lockedList)
   const hidden = new Set(hiddenList)
+  const disabled = new Set(disabledList)
   const custom = customList.map((card) => card.text)
   systemCardPoolCache = SYSTEM_CARD_GROUPS
     .flatMap((group, groupIndex) => {
@@ -1030,7 +1231,7 @@ function systemCardsForContact() {
       return group.cards
         .map((card, cardIndex) => {
           const id = `main:${groupIndex}:${cardIndex}`
-          return hidden.has(id) ? '' : edits[id] || card
+          return hidden.has(id) || disabled.has(id) ? '' : edits[id] || card
         })
         .filter(Boolean)
     })
@@ -1054,6 +1255,12 @@ function cardsForContact(contact) {
   if (customChance + systemChance <= 0) return customCards
   const useSystem = Math.random() * (customChance + systemChance) >= customChance
   return useSystem ? systemCards : customCards
+}
+
+function singleCardNoteFor(contact, fallback = '心意') {
+  const cards = cardsForContact(contact)
+  const card = cards.length ? cards[Math.floor(Math.random() * cards.length)] : ''
+  return String(card || fallback || '').trim() || '心意'
 }
 
 function sourceLabelsForCard(contact, text) {
@@ -1102,7 +1309,7 @@ export function giftNameOptionsForContact(contact = primaryContact()) {
     .filter((card) => card.categoryKey === 'gift' && Number(card.groupIndex) === 0 && !hidden.has(card.id))
     .map((card) => ({ text: card.text, emoji: '🎁', price: 0, source: '系统预设' }))
   const customNames = (contact?.cards || [])
-    .filter((card) => typeof card === 'object' && card?.groupId === 'gift' && card.text)
+    .filter((card) => typeof card === 'object' && card?.groupId === 'gift' && card?.off !== true && card.text)
     .map((card) => ({ text: String(card.text).trim(), emoji: '🎁', price: 0, source: '我的字卡' }))
   const unique = new Map()
   for (const item of [...customNames, ...systemNames, ...customSystem]) {
@@ -1112,22 +1319,37 @@ export function giftNameOptionsForContact(contact = primaryContact()) {
 }
 
 export function randomGiftForContact(contact = primaryContact()) {
+  const catalog = marketCatalog.value || []
+  const marketGift = catalog.length ? catalog[Math.floor(Math.random() * catalog.length)] : null
   const names = giftNameOptionsForContact(contact).filter((item) => item.source === '系统预设')
-  const gift = names.length ? randomGiftItem(names) : null
+  const fallbackGift = names.length ? randomGiftItem(names) : null
   const customNotes = (contact?.cards || [])
     .filter((card) => typeof card === 'object' && card?.text && card?.groupId !== 'gift')
     .map((card) => String(card.text).trim())
     .filter(Boolean)
-  const note = customNotes.length ? randomGiftItem(customNotes) : '一点心意'
-  const price = gift?.price || 20 + Math.floor(Math.random() * 501)
+  const fallbackNote = customNotes.length ? randomGiftItem(customNotes) : '一点心意'
+  if (marketGift) {
+    return {
+      id: marketGift.id,
+      name: marketGift.name,
+      note: marketGift.wish || fallbackNote,
+      emoji: marketGift.emoji || '🎁',
+      img: marketGift.img || '',
+      price: Number(marketGift.price || 0).toFixed(2) * 1,
+      cat: marketGift.cat || '关怀',
+    }
+  }
+  const price = fallbackGift?.price || 20 + Math.floor(Math.random() * 501)
   return {
-    name: gift?.text || '一份小礼物',
-    note,
-    emoji: gift?.emoji || '🎁',
+    id: '',
+    name: fallbackGift?.text || '一份小礼物',
+    note: fallbackNote,
+    emoji: fallbackGift?.emoji || '🎁',
+    img: '',
     price: Number(price.toFixed(2)),
+    cat: '关怀',
   }
 }
-
 function drawReplyBatches(contact = primaryContact(), options = {}) {
   const cards = cardsForContact(contact)
   if (!cards.length) return []
@@ -1199,11 +1421,10 @@ function quoteTextOf(message) {
   if (!message || message.recalled) return ''
   if (message.type === 'sticker') return '[表情包]'
   if (message.type === 'photo') return `[图片]${message.text ? ` ${message.text}` : ''}`
-  if (message.type === 'transfer') {
-    return `[转账] ¥${message.amount}${message.text ? ` ${message.text}` : ''}`
-  }
-  if (message.type === 'redpacket') {
-    return `[红包] ¥${message.amount}${message.text ? ` ${message.text}` : ''}`
+  if (message.type === 'transfer' || message.type === 'redpacket') {
+    const amount = message.transferAmount ?? message.rpAmount ?? message.amount
+    const note = message.transferNote || message.rpWish || message.text || ''
+    return `[转账] ¥${amount}${note ? ` ${note}` : ''}`
   }
   if (message.type === 'call') return message.text || '[通话]'
   if (message.type === 'location') return `[位置] ${message.text || ''}`.trim()
@@ -1212,17 +1433,10 @@ function quoteTextOf(message) {
   return String(message.text || '').trim()
 }
 
-function randomQuoteFrom(conversation, chance = 20, random = false) {
-  const candidates = (conversation?.messages || []).filter(
-    (message) => message.from === 'me' && quoteTextOf(message)
-  )
-  if (!candidates.length || !chancePercent(chance, 20, random)) return null
-  const quoted = candidates[Math.floor(Math.random() * candidates.length)]
-  return {
-    messageId: quoted.id,
-    sender: settings.userName || '我',
-    text: quoteTextOf(quoted),
-  }
+function randomQuoteFrom(conversation, chance = 30, random = false) {
+  const target = findLatestQuoteTarget(conversation?.messages)
+  if (!target || !chancePercent(chance, 30, random)) return null
+  return buildQuoteFields(target)
 }
 
 function setSelectingFor(conversation, selecting) {
@@ -1239,6 +1453,18 @@ function setSelectingFor(conversation, selecting) {
 function queueCardSequence(conversation, contact, texts, options, deliver) {
   if (!conversation || !contact || !texts.length) {
     setSelectingFor(conversation, false)
+    if (options.reschedule !== false) scheduleNextProactive()
+    return
+  }
+
+  if (options.immediate) {
+    setSelectingFor(conversation, false)
+    texts.forEach((text, index) => {
+      const liveConversation = conversation.memberIds
+        ? groupById(conversation.id)
+        : contactById(conversation.id)
+      if (liveConversation) deliver(liveConversation, text, index)
+    })
     if (options.reschedule !== false) scheduleNextProactive()
     return
   }
@@ -1279,33 +1505,6 @@ function queueCardSequence(conversation, contact, texts, options, deliver) {
 
 
 
-const PROACTIVE_LOCATIONS = [
-  '公司楼下的便利店',
-  '公司附近的咖啡馆',
-  '办公室靠窗的位置',
-  '下班后的写字楼门口',
-  '梧桐树下的街边',
-  '老城区的石板路',
-  '街角的长椅',
-  '下雨的公交站',
-  '楼下的小商店',
-  '巷口的杂货铺',
-  '热闹的商场',
-  '常去的那家小餐厅',
-  '街边面馆',
-  '安静的甜品店',
-  '弯弯的小巷',
-  '种满花的小巷',
-  '城市公园',
-  '湖边公园',
-  '长椅旁的草地',
-  '回家路上的花店',
-  '家门口',
-  '亮着灯的客厅',
-  '医院门口',
-  '医院附近的小路',
-]
-
 const PROACTIVE_TRANSFER_NOTES = [
   '给自己买点喜欢的。',
   '今天也辛苦了。',
@@ -1319,65 +1518,174 @@ function randomItem(items) {
 
 function deliverProactiveAction(contact, payload, preview) {
   const reading = isReading(contact)
-  contact.messages.push({
+  const message = {
     id: makeId('pa'),
     from: 'other',
     time: nowHM(),
     createdAt: Date.now(),
     read: reading,
     ...payload,
-  })
+  }
+  contact.messages.push(message)
   saveContacts()
   refreshUnread()
   if (!reading) announce(contact, preview)
+  scheduleIncomingRecall(contact, message)
   scheduleNextProactive()
 }
 
-async function runRandomProactiveAction(contact) {
-  if (!contact) return false
+function proactiveBlocked(contact) {
+  if (!contact) return true
   const auto = autoForContact(contact)
+  return auto.proactiveEnabled === false || auto.proactiveDnd === true || contact.muted === true
+}
+
+function proactiveAnchor(contact) {
+  const list = contact?.messages || []
+  return list.length ? String(list[list.length - 1].id || '') : ''
+}
+
+const PROACTIVE_CLOCK_KEY = 'zhengdu_proactive_clock_v1'
+const PROACTIVE_CATCHUP_MAX_MS = 7 * 24 * 60 * 60 * 1000
+
+function readProactiveClock() {
+  try {
+    const value = JSON.parse(localStorage.getItem(PROACTIVE_CLOCK_KEY) || 'null')
+    return value && typeof value === 'object' ? value : null
+  } catch {
+    return null
+  }
+}
+
+function writeProactiveClock(clock) {
+  try {
+    localStorage.setItem(PROACTIVE_CLOCK_KEY, JSON.stringify(clock))
+  } catch {}
+}
+
+function clearProactiveClock() {
+  try {
+    localStorage.removeItem(PROACTIVE_CLOCK_KEY)
+  } catch {}
+}
+
+function proactiveTimeHM(ms) {
+  const d = new Date(ms)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+function maybeProactiveFlashback(contact) {
+  const auto = autoForContact(contact)
+  if (!chancePercent(auto.proactiveFlashbackChance, 20)) return ''
+  const candidates = (contact?.messages || []).filter(
+    (message) => message && message.from === 'me' && (message.type || 'text') === 'text' && String(message.text || '').trim()
+  )
+  if (!candidates.length) return ''
+  const picked = candidates[Math.floor(Math.random() * candidates.length)]
+  return `想起你以前说过：「${String(picked.text).trim().slice(0, 80)}」`
+}
+
+async function runRandomProactiveAction(contact, options = {}) {
+  if (!contact) return false
+  if (proactiveBlocked(contact)) {
+    scheduleNextProactive()
+    return false
+  }
+  const auto = autoForContact(contact)
+
+  if (options.catchUp) {
+    if (!chancePercent(auto.proactiveMessageChance, 40, auto.proactiveMessageChanceRandom)) {
+      scheduleNextProactive()
+      return false
+    }
+    const min = Math.max(1, Math.min(10, Math.round(Number(auto.proactiveMessageMin) || 1)))
+    const max = Math.max(min, Math.min(10, Math.round(Number(auto.proactiveMessageMax) || min)))
+    const batches = drawReplyBatches(contact, { messageMin: min, messageMax: max })
+    if (!batches.length) {
+      scheduleNextProactive()
+      return false
+    }
+    const flashback = maybeProactiveFlashback(contact)
+    const texts = batches.map((batch, index) =>
+      index === 0 && flashback ? `${flashback}\n${batch.text}` : batch.text
+    )
+    deliverIncomingCards(contact.id, texts, {
+      sourceLabels: batches.map((batch) => batch.sourceLabels),
+      catchUp: true,
+      immediate: true,
+      quiet: true,
+      atMs: Math.max(1, Number(options.atMs) || Date.now()),
+      badge: auto.proactiveBadge !== false,
+    })
+    return true
+  }
+
   const actions = []
   if (chancePercent(auto.proactiveMessageChance, 40, auto.proactiveMessageChanceRandom)) actions.push('cards')
   if (chancePercent(auto.proactiveGiftChance, 10, auto.proactiveGiftChanceRandom)) actions.push('gift')
   if (chancePercent(auto.proactiveTransferChance, 10, auto.proactiveTransferChanceRandom)) actions.push('transfer')
-  if (chancePercent(auto.proactiveLocationChance, 10, auto.proactiveLocationChanceRandom)) actions.push('location')
   if (chancePercent(auto.proactiveNudgeChance, 10, auto.proactiveNudgeChanceRandom)) actions.push('nudge')
   if (
     auto.callsAllowed !== false &&
+    auto.callIncomingEnabled !== false &&
     !chatState.call &&
     chancePercent(auto.proactiveCallChance, 10, auto.proactiveCallChanceRandom)
   ) {
-    actions.push('voice', 'video')
+    actions.push(chancePercent(auto.callIncomingVideoChance, 30) ? 'video' : 'voice')
   }
+  if (chancePercent(auto.proactiveSenseChance, 40)) actions.push('sense')
   if (chancePercent(settings.songChance, 5, settings.songChanceRandom)) actions.push('song')
-  if (!actions.length) actions.push('cards')
+  if (!actions.length) {
+    scheduleNextProactive()
+    return false
+  }
   const action = randomItem(actions)
 
   if (action === 'cards') {
-    // 「主动消息 每次发送最少/最多条数」直接决定这一次连发几条
     const min = Math.max(1, Math.min(10, Math.round(Number(auto.proactiveMessageMin) || 1)))
     const max = Math.max(min, Math.min(10, Math.round(Number(auto.proactiveMessageMax) || min)))
     const batches = drawReplyBatches(contact, { messageMin: min, messageMax: max })
-    deliverIncomingCards(contact.id, batches.map((batch) => batch.text), {
+    const flashback = maybeProactiveFlashback(contact)
+    const texts = batches.map((batch, index) =>
+      index === 0 && flashback ? `${flashback}\n${batch.text}` : batch.text
+    )
+    deliverIncomingCards(contact.id, texts, {
       sourceLabels: batches.map((batch) => batch.sourceLabels),
+      badge: auto.proactiveBadge !== false,
     })
+    return true
+  }
+
+  if (action === 'sense') {
+    receiveIncomingMessage({
+      type: 'text',
+      text: '想你了，来看看你。',
+      sourceLabels: ['世界感知', '主动'],
+      sourceGroup: '主动',
+    }, contact.id)
+    scheduleNextProactive()
     return true
   }
 
   if (action === 'gift') {
     const gift = randomGiftForContact(contact)
+    const note = singleCardNoteFor(contact, gift.note || '一点心意')
+    const entry = recordGiftBox(gift, 'in', note, contact.id)
     deliverProactiveAction(
       contact,
       {
         type: 'gift',
         text: gift.name,
+        giftId: gift.id || '',
         giftName: gift.name,
-        giftWish: gift.note,
+        giftWish: note,
         giftEmoji: gift.emoji,
+        giftImg: gift.img || '',
         giftPrice: gift.price,
-        giftCat: 'custom',
+        giftCat: gift.cat || '关怀',
         giftSelf: false,
-        giftSourceGroup: '系统预设 · 礼物',
+        giftBoxId: entry?.id || '',
+        giftSourceGroup: `我想要这个！ · ${gift.cat || '礼物'}`,
       },
       `[礼物] ${gift.name}`
     )
@@ -1386,7 +1694,7 @@ async function runRandomProactiveAction(contact) {
 
   if (action === 'transfer') {
     const amount = (1 + Math.floor(Math.random() * 5200) / 100).toFixed(2)
-    const note = randomItem(PROACTIVE_TRANSFER_NOTES)
+    const note = singleCardNoteFor(contact, randomItem(PROACTIVE_TRANSFER_NOTES))
     deliverProactiveAction(
       contact,
       {
@@ -1401,17 +1709,6 @@ async function runRandomProactiveAction(contact) {
     )
     return true
   }
-
-  if (action === 'location') {
-    const place = randomItem(PROACTIVE_LOCATIONS)
-    deliverProactiveAction(
-      contact,
-      { type: 'location', text: place },
-      `[位置] ${place}`
-    )
-    return true
-  }
-
   if (action === 'nudge') {
     deliverProactiveAction(
       contact,
@@ -1433,19 +1730,82 @@ async function runRandomProactiveAction(contact) {
   return true
 }
 
-export function scheduleNextProactive() {
+export function scheduleNextProactive(options = {}) {
   clearTimeout(proactiveTimer)
   proactiveTimer = null
-  if (!settings.proactiveEnabled) return
-  const delay = nextProactiveDelayMinutes() * 60 * 1000
+  if (!settings.proactiveEnabled) {
+    clearProactiveClock()
+    return
+  }
+  const contact = options.contactId ? contactById(options.contactId) : primaryContact()
+  if (!contact) {
+    clearProactiveClock()
+    return
+  }
+  const delay = Number.isFinite(Number(options.delayMs))
+    ? Math.max(0, Number(options.delayMs))
+    : nextProactiveDelayMinutes(contact) * 60000
+  const due = Date.now() + delay
+  writeProactiveClock({ due, contactId: contact.id, anchor: proactiveAnchor(contact) })
   proactiveTimer = setTimeout(() => {
     proactiveTimer = null
-    const contact = primaryContact()
-    if (!contact || !settings.proactiveEnabled) return
-    runRandomProactiveAction(contact)
+    const target = contactById(contact.id) || primaryContact()
+    if (!target || !settings.proactiveEnabled) {
+      scheduleNextProactive()
+      return
+    }
+    scheduleNextProactive()
+    runRandomProactiveAction(target)
   }, delay)
 }
 
+export function pauseProactiveScheduler() {
+  if (proactiveTimer) clearTimeout(proactiveTimer)
+  proactiveTimer = null
+}
+
+export function restoreProactiveScheduler() {
+  clearTimeout(proactiveTimer)
+  proactiveTimer = null
+  if (!settings.proactiveEnabled) {
+    clearProactiveClock()
+    return
+  }
+  const clock = readProactiveClock()
+  const contact = clock?.contactId ? contactById(clock.contactId) : primaryContact()
+  if (!clock || !contact || !Number.isFinite(Number(clock.due))) {
+    scheduleNextProactive()
+    return
+  }
+  const due = Number(clock.due)
+  const now = Date.now()
+  if (due > now) {
+    proactiveTimer = setTimeout(() => {
+      proactiveTimer = null
+      const target = contactById(clock.contactId) || primaryContact()
+      if (!target || !settings.proactiveEnabled) {
+        scheduleNextProactive()
+        return
+      }
+      scheduleNextProactive()
+      runRandomProactiveAction(target)
+    }, due - now)
+    return
+  }
+  if (now - due > PROACTIVE_CATCHUP_MAX_MS) {
+    scheduleNextProactive()
+    return
+  }
+  if (clock.anchor && clock.anchor !== proactiveAnchor(contact)) {
+    scheduleNextProactive()
+    return
+  }
+  if (proactiveBlocked(contact)) {
+    scheduleNextProactive()
+    return
+  }
+  runRandomProactiveAction(contact, { catchUp: true, atMs: due })
+}
 function deliverIncomingCards(contactId, texts, options = {}) {
   const contact = contactById(contactId)
   if (!contact) {
@@ -1453,31 +1813,44 @@ function deliverIncomingCards(contactId, texts, options = {}) {
     return
   }
 
+  const catchUp = options.catchUp === true
   const sourceLabels = Array.isArray(options.sourceLabels)
     ? options.sourceLabels
     : texts.map((text) => sourceLabelsForCard(contact, text))
-  queueCardSequence(contact, contact, texts, options, (liveContact, text, index) => {
+  const sendBatchId = makeId('recall-batch')
+  const replyAuto = autoForContact(contact)
+  const replyQuote = options.quote === undefined
+    ? randomQuoteFrom(contact, replyAuto.quoteChance, replyAuto.quoteChanceRandom)
+    : options.quote
+  queueCardSequence(contact, contact, texts, { ...options, immediate: catchUp || options.immediate === true }, (liveContact, text, index) => {
     const reading = isReading(liveContact)
     const auto = autoForContact(liveContact)
-    liveContact.messages.push({
+    const stampMs = catchUp ? (Number(options.atMs) || Date.now()) + index * 3000 : Date.now()
+    const labels = uniqueLabels([...(sourceLabels[index] || []), ...(options.badge ? ['主动'] : [])])
+    const message = {
       id: makeId('r'),
       from: 'other',
       type: 'text',
       text,
-      time: nowHM(),
-      createdAt: Date.now(),
+      time: proactiveTimeHM(stampMs),
+      createdAt: stampMs,
       read: reading,
-      quote: randomQuoteFrom(liveContact, auto.quoteChance, auto.quoteChanceRandom),
-      sourceLabels: uniqueLabels(sourceLabels[index] || []),
-      sourceGroup: (sourceLabels[index] || []).at(-1) || '',
+      quote: index === 0 && replyQuote ? replyQuote.quote : null,
+      quoteBy: index === 0 && replyQuote ? replyQuote.quoteBy : '',
+      quoteImgId: index === 0 && replyQuote ? replyQuote.quoteImgId : '',
+      quoteId: index === 0 && replyQuote ? replyQuote.quoteId : '',
+      sourceLabels: labels,
+      sourceGroup: labels.at(-1) || '',
       dictionary: options.dictionary === true,
-    })
+      sendBatchId,
+    }
+    liveContact.messages.push(message)
     saveContacts()
     refreshUnread()
-    if (!reading) announce(liveContact, text)
+    if (!reading && !options.quiet && !catchUp) announce(liveContact, text)
+    if (index === texts.length - 1 && !catchUp) scheduleIncomingRecall(liveContact, message, auto)
   })
 }
-
 function decorateReplyTexts(texts, auto) {
   const result = [...texts]
   if (!result.length) return result
@@ -1516,14 +1889,17 @@ function dictionaryReplyEntries(auto) {
   }]
 }
 
-async function deliverSpecialReply(contact, payload, preview) {
+async function deliverSpecialReply(contact, payload, preview, quote = null) {
   if (!contact) return false
   setSelectingFor(contact, true)
   try {
     await new Promise((resolve) => setTimeout(resolve, selectionDelayFor(contact)))
     const liveContact = contactById(contact.id)
     if (!liveContact) return false
-    return deliverIncomingPayload(liveContact, payload, preview)
+    const quotedPayload = quote && payload.type !== 'nudge'
+      ? { ...payload, ...quote }
+      : payload
+    return deliverIncomingPayload(liveContact, quotedPayload, preview)
   } finally {
     setSelectingFor(contact, false)
   }
@@ -1544,6 +1920,7 @@ function deliverIncomingPayload(contact, payload, preview) {
   saveContacts()
   refreshUnread()
   if (!reading) announce(contact, preview)
+  scheduleIncomingRecall(contact, message)
   return message
 }
 
@@ -1578,6 +1955,7 @@ async function scheduleCardReply(contactId) {
     scheduleReadReceipt(contact)
     return false
   }
+  const replyQuote = randomQuoteFrom(contact, auto.quoteChance, auto.quoteChanceRandom)
   // 表情包、照片、语音等特殊回复也要在筛选阶段就显示输入提示。
   setSelectingFor(contact, true)
 
@@ -1585,20 +1963,49 @@ async function scheduleCardReply(contactId) {
     return deliverSpecialReply(
       contact,
       { type: 'nudge', text: randomIncomingNudge(contactDisplayName(contact)) },
-      '拍了拍你'
+      '拍了拍你',
+      replyQuote
     )
   }
 
-  if (chancePercent(auto.stickerChance, 10, auto.stickerChanceRandom)) {
-    try {
-      if (!stickerState.loaded) await loadStickerLibrary()
-      const sticker = randomStickerForContact(contact.id)
-      if (sticker?.src) {
-        return deliverSpecialReply(contact, { type: 'sticker', src: sticker.src, text: '[表情包]' }, '[表情包]')
-      }
-    } catch (e) {
-      /* 表情包不可用时继续使用文字回复 */
-    }
+  let sticker = null
+  let photo = null
+  try {
+    if (!stickerState.loaded) await loadStickerLibrary()
+    sticker = randomStickerForContact(contact.id)
+  } catch (e) {
+    /* 表情包不可用时继续判定其他回复 */
+  }
+  try {
+    const photos = await listPhotos()
+    if (photos.length) photo = photos[Math.floor(Math.random() * photos.length)]
+  } catch (e) {
+    /* 相册不可用时继续判定其他回复 */
+  }
+
+  // mochi字卡：表情包与图片分别独立判定；同时命中时放进同一条消息。
+  const stickerHit = !!sticker?.src && chancePercent(auto.stickerChance, 10, auto.stickerChanceRandom)
+  const photoHit = !!photo?.src && chancePercent(auto.photoChance, 5, auto.photoChanceRandom)
+  if (stickerHit && photoHit) {
+    return deliverSpecialReply(
+      contact,
+      {
+        type: 'media',
+        media: [
+          { kind: 'sticker', src: sticker.src },
+          { kind: 'photo', src: photo.src },
+        ],
+        text: '[表情包][图片]',
+      },
+      '[表情包][图片]',
+      replyQuote
+    )
+  }
+  if (stickerHit) {
+    return deliverSpecialReply(contact, { type: 'sticker', src: sticker.src, text: '[表情包]' }, '[表情包]', replyQuote)
+  }
+  if (photoHit) {
+    return deliverSpecialReply(contact, { type: 'photo', src: photo.src, text: '' }, '[照片]', replyQuote)
   }
 
   if (chancePercent(settings.audioGuaranteeChance, 0, settings.audioGuaranteeChanceRandom)) {
@@ -1607,19 +2014,9 @@ async function scheduleCardReply(contactId) {
     return deliverSpecialReply(
       contact,
       { type: 'voice', text: `语音 ${formatCallDuration(duration)}`, duration },
-      '[语音]'
+      '[语音]',
+      replyQuote
     )
-  }
-  if (chancePercent(auto.photoChance, 5, auto.photoChanceRandom)) {
-    try {
-      const photos = await listPhotos()
-      if (photos.length) {
-        const photo = photos[Math.floor(Math.random() * photos.length)]
-        return deliverSpecialReply(contact, { type: 'photo', src: photo.src, text: '' }, '[照片]')
-      }
-    } catch (e) {
-      /* 相册不可用时继续使用文字回复 */
-    }
   }
 
   let texts = []
@@ -1643,7 +2040,7 @@ async function scheduleCardReply(contactId) {
     setSelectingFor(contact, false)
     return false
   }
-  deliverIncomingCards(contactId, decorateReplyTexts(texts, auto), { sourceLabels, dictionary })
+  deliverIncomingCards(contactId, decorateReplyTexts(texts, auto), { sourceLabels, dictionary, quote: replyQuote })
   return true
 }
 
@@ -1658,10 +2055,13 @@ function deliverGroupCards(groupId, memberId, texts, options = {}) {
   const sourceLabels = Array.isArray(options.sourceLabels)
     ? options.sourceLabels
     : texts.map((text) => sourceLabelsForCard(member, text))
+  const sendBatchId = makeId('recall-batch')
+  const replyAuto = autoForContact(member)
+  const replyQuote = randomQuoteFrom(group, replyAuto.quoteChance, replyAuto.quoteChanceRandom)
   queueCardSequence(group, member, texts, options, (liveGroup, text, index) => {
     const reading = isReading(liveGroup)
     const auto = autoForContact(member)
-    liveGroup.messages.push({
+    const message = {
       id: makeId('gr'),
       from: 'other',
       type: 'text',
@@ -1669,7 +2069,10 @@ function deliverGroupCards(groupId, memberId, texts, options = {}) {
       time: nowHM(),
       createdAt: Date.now(),
       read: reading,
-      quote: randomQuoteFrom(liveGroup, auto.quoteChance, auto.quoteChanceRandom),
+      quote: index === 0 && replyQuote ? replyQuote.quote : null,
+      quoteBy: index === 0 && replyQuote ? replyQuote.quoteBy : '',
+      quoteImgId: index === 0 && replyQuote ? replyQuote.quoteImgId : '',
+      quoteId: index === 0 && replyQuote ? replyQuote.quoteId : '',
       sourceLabels: uniqueLabels(sourceLabels[index] || []),
       sourceGroup: (sourceLabels[index] || []).at(-1) || '',
       dictionary: options.dictionary === true,
@@ -1682,10 +2085,13 @@ function deliverGroupCards(groupId, memberId, texts, options = {}) {
       senderAvatarFrameOffsetY: member.avatarFrameOffsetY,
       senderAvatarFrameScale: member.avatarFrameScale,
       senderColor: member.color,
-    })
+      sendBatchId,
+    }
+    liveGroup.messages.push(message)
     saveGroups()
     refreshUnread()
     if (!reading) announce(liveGroup, `${contactDisplayName(member)}：${text}`)
+    if (index === texts.length - 1) scheduleGroupIncomingRecall(liveGroup, member, message, auto)
   })
 }
 
@@ -1919,35 +2325,39 @@ export function recallMessage(messageId) {
   const conversation = activeConversation()
   if (!conversation) return false
   const message = conversation.messages.find((item) => item.id === messageId)
-  if (!message || message.from !== 'me') return false
+  if (!message || message.from !== 'me' || !isRecallableType(message)) return false
   message.recalled = true
-  message.text = ''
-  message.src = ''
-  message.quote = null
   if (chatState.activeGroupId) saveGroups()
   else saveContacts()
   return true
 }
 
-export function sendIncomingText(text, contactId = '') {
+export function receiveIncomingMessage(message, contactId = '') {
   const contact = contactId ? contactById(contactId) : primaryContact()
-  const clean = String(text || '').trim()
-  if (!contact || !clean) return false
+  if (!contact || !message || typeof message !== 'object') return false
   const reading = isReading(contact)
-  contact.messages.push({
-    id: makeId('system-in'),
+  const payload = {
+    ...message,
+    id: message.id || makeId('system-in'),
     from: 'other',
-    type: 'text',
-    text: clean,
-    time: nowHM(),
-    createdAt: Date.now(),
+    type: message.type || 'text',
+    text: String(message.text || '').trim(),
+    time: message.time || nowHM(),
+    createdAt: Number(message.createdAt) || Date.now(),
     read: reading,
-    quote: null,
-  })
+    quote: message.quote || null,
+  }
+  contact.messages.push(payload)
   saveContacts()
   refreshUnread()
-  if (!reading) announce(contact, clean)
-  return true
+  if (!reading) announce(contact, payload.text || '[世界感知]')
+  return payload
+}
+
+export function sendIncomingText(text, contactId = '') {
+  const clean = String(text || '').trim()
+  if (!clean) return false
+  return receiveIncomingMessage({ type: 'text', text: clean }, contactId)
 }
 export function sendText(text) {
   const clean = String(text).trim()
@@ -2109,14 +2519,24 @@ export function importChatBundle(bundle = {}) {
     'color',
     'avatarImage',
     'avatarFrame',
+    'avatarFrameSkin',
+    'avatarFrameOffsetX',
+    'avatarFrameOffsetY',
+    'avatarFrameScale',
     'gender',
     'chatBackground',
     'chatBackgroundOpacity',
     'momentsCover',
     'momentsCoverOpacity',
+    'momentsCoverFit',
+    'momentsCoverPosY',
+    'momentsName',
+    'momentsAvatar',
     'replyFrequency',
     'notificationSound',
     'backstory',
+    'pinned',
+    'muted',
   ]
   let importedCharacters = 0
   let importedCards = 0
@@ -2191,7 +2611,7 @@ export function importChatBundle(bundle = {}) {
   for (const source of Array.isArray(bundle.chats) ? bundle.chats : []) {
     const target = importedContact(source)
     if (!target || !Array.isArray(source.messages)) continue
-    target.messages = clone(source.messages)
+    target.messages = normalizeMessageList(source.messages)
     importedChats += 1
   }
 
@@ -2201,7 +2621,7 @@ export function importChatBundle(bundle = {}) {
         (item) => item.id === source.id || item.name === source.name
       ) || null
     if (!group || !Array.isArray(source.messages)) continue
-    group.messages = clone(source.messages)
+    group.messages = normalizeMessageList(source.messages)
     importedChats += 1
   }
 
@@ -2271,12 +2691,14 @@ export function startChatEngine() {
   saveContacts()
   saveGroups()
   refreshUnread()
-  scheduleNextProactive()
+  restoreProactiveScheduler()
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibilityChange)
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('pagehide', flushChatStorage)
+    window.addEventListener('pagehide', pauseProactiveScheduler)
+    window.addEventListener('pageshow', onPageShowProactive)
   }
 }
 
@@ -2297,13 +2719,24 @@ export function stopChatEngine() {
   }
   if (typeof window !== 'undefined') {
     window.removeEventListener('pagehide', flushChatStorage)
+    window.removeEventListener('pagehide', pauseProactiveScheduler)
+    window.removeEventListener('pageshow', onPageShowProactive)
   }
+}
+
+function onPageShowProactive() {
+  if (typeof document !== 'undefined' && !document.hidden) restoreProactiveScheduler()
 }
 
 function onVisibilityChange() {
   syncCallSeconds()
-  if (document.visibilityState === 'hidden') flushChatStorage()
-  if (document.visibilityState !== 'visible' || store.page !== 'sms') return
+  if (document.visibilityState === 'hidden') {
+    pauseProactiveScheduler()
+    flushChatStorage()
+    return
+  }
+  restoreProactiveScheduler()
+  if (store.page !== 'sms') return
   if (chatState.activeId) markRead(chatState.activeId)
   if (chatState.activeGroupId) {
     const group = groupById(chatState.activeGroupId)

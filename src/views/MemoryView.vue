@@ -1,9 +1,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { settings } from '../settings'
-
-// 其他纪念日存储键（主纪念日复用 settings.anniversaryDate 与首页卡片联立）
-const MEMORIALS_KEY = 'zhengdu_memorials_v1'
+import { memorialState, addExtraMemorial, removeExtraMemorial } from '../anniversary-store'
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 const REL_LABELS = { love: '恋爱纪念日', family: '亲情纪念日', friend: '友情纪念日' }
 const REL_VERBS = { love: '在一起', family: '相识', friend: '相识' }
@@ -34,14 +32,7 @@ function parseDate(v) {
 function day0(date) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate())
 }
-function loadJson(key, fallback) {
-  try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v ?? fallback } catch { return fallback }
-}
-function saveJson(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)) } catch {}
-}
-
-const extras = ref(loadJson(MEMORIALS_KEY, []).filter((it) => it && typeof it.name === 'string' && normDateStr(it.date)))
+const extras = computed(() => memorialState.extras)
 
 // ---------- 主纪念日 ----------
 const relLabel = computed(() => REL_LABELS[settings.anniversaryType] || REL_LABELS.love)
@@ -99,8 +90,8 @@ function extraDayLabel(it) {
   return `已 ${Math.abs(diff)} 天`
 }
 function removeExtra(index) {
-  extras.value.splice(index, 1)
-  saveJson(MEMORIALS_KEY, extras.value)
+  const item = memorialState.extras[index]
+  if (item) removeExtraMemorial(item.id)
 }
 
 // ---------- 关系类型 / 称呼 ----------
@@ -157,13 +148,8 @@ function pickAdd(ds) {
 }
 function confirmAdd() {
   const name = addName.value.trim()
-  if (!name) return
-  if (!addSel.value) return
-  const type = addType.value === 'auto'
-    ? (new Date(addSel.value + 'T00:00:00').getTime() > Date.now() ? 'count' : 'ann')
-    : addType.value
-  extras.value.push({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name, date: addSel.value, type })
-  saveJson(MEMORIALS_KEY, extras.value)
+  if (!name || !addSel.value) return
+  if (!addExtraMemorial({ name, date: addSel.value, type: addType.value })) return
   addOpen.value = false
 }
 
@@ -499,7 +485,7 @@ function confirmDate() {
 }
 .mem-modal {
   width: min(320px, 100%);
-  max-height: 88vh;
+  max-height: 88dvh;
   overflow-y: auto;
   padding: 16px;
   border-radius: 18px;

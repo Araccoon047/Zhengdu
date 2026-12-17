@@ -1,6 +1,7 @@
 import { computed, reactive, watch } from 'vue'
 import { chatState, contactById, contactDisplayName, sendIncomingText, sendOutgoing, showAppNotice } from './chat'
 import { settings } from './settings'
+import { addMarketWishlist, isInMarketWishlist, marketCatalog, marketState } from './market-store'
 
 const STORAGE_KEY = 'zhengdu_wishlist_v1'
 const LIMIT_OVERRIDE_CHANCE = 5
@@ -52,6 +53,10 @@ function normalizeItem(item, index) {
     image: typeof item?.image === 'string' ? item.image : '',
     noImage: item?.noImage !== false,
     exclusiveContactId: String(item?.exclusiveContactId || '').trim(),
+    emoji: String(item?.emoji || '✦').trim().slice(0, 12) || '✦',
+    cat: String(item?.cat || '我的心愿').trim() || '我的心愿',
+    wish: String(item?.wish || '').trim().slice(0, 80),
+    marketGiftId: String(item?.marketGiftId || '').trim(),
   }
 }
 function normalizeOrder(order) {
@@ -88,7 +93,7 @@ function loadState() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')
     const items = Array.isArray(saved.items) && saved.items.length
-      ? saved.items.slice(0, 100).map(normalizeItem)
+      ? saved.items.slice(0, 300).map(normalizeItem)
       : DEFAULT_ITEMS.map((item) => ({ ...item }))
     const orders = Array.isArray(saved.orders)
       ? saved.orders.slice(0, 500).map(normalizeOrder)
@@ -390,15 +395,55 @@ export function clearWishOrderFocus() {
   wishlistState.focusOrderId = ''
 }
 
+function normalizedWishlistShopItems() {
+  return wishlistState.items.map((item) => ({
+    key: `wish:${item.id}`,
+    id: `wish:${item.id}`,
+    wishId: item.id,
+    giftId: item.id,
+    source: 'wishlist',
+    name: item.name,
+    emoji: item.emoji || '✦',
+    img: !item.noImage && item.image ? item.image : '',
+    price: Math.max(0, Number(item.price) || 0),
+    cat: '我的心愿',
+    wish: item.wish || '想要这个',
+  }))
+}
+
+export function addRandomWishlistItemByContact(contactId = '') {
+  const candidates = [
+    ...normalizedWishlistShopItems(),
+    ...marketCatalog.value.map((gift) => ({
+      ...gift,
+      key: `market:${gift.id}`,
+      giftId: gift.id,
+      source: 'market',
+    })),
+  ].filter((item) => !isInMarketWishlist(item, 'contact'))
+  if (!candidates.length) return null
+  const picked = candidates[Math.floor(Math.random() * candidates.length)]
+  const contacts = Array.isArray(chatState.contacts) ? chatState.contacts : []
+  let contact = contactId ? contactById(contactId) : (wishlistState.preferredContactId ? contactById(wishlistState.preferredContactId) : null)
+  if (!contact && contacts.length) contact = contacts[Math.floor(Math.random() * contacts.length)]
+  const contactName = contact ? contactDisplayName(contact) : (settings.opponentName || 'TA')
+  addMarketWishlist({
+    ...picked,
+    addedBy: 'contact',
+    addedByContactId: contact?.id || '',
+    addedByName: contactName,
+  })
+  return { item: picked, contact, contactName }
+}
 function scheduleNextOrder() {
   clearTimeout(engineTimer)
   engineTimer = null
-  if (!engineStarted || !wishlistState.autoOrderEnabled) return
+  if (!engineStarted) return
   const min = Math.min(wishlistState.orderMinDays, wishlistState.orderMaxDays)
   const max = Math.max(wishlistState.orderMinDays, wishlistState.orderMaxDays)
   const days = min + Math.random() * Math.max(1, max - min)
   engineTimer = window.setTimeout(() => {
-    if (Math.random() * 100 < wishlistState.orderChance) createContactOrder({ source: 'auto' })
+    if (Math.random() * 100 < wishlistState.orderChance) addRandomWishlistItemByContact()
     scheduleNextOrder()
   }, Math.max(86400000, days * 86400000))
 }
@@ -415,6 +460,6 @@ export function refreshWishlistEngine() {
   scheduleNextOrder()
 }
 watch(
-  () => [wishlistState.autoOrderEnabled, wishlistState.orderChance, wishlistState.orderMinDays, wishlistState.orderMaxDays],
+  () => [wishlistState.orderChance, wishlistState.orderMinDays, wishlistState.orderMaxDays],
   refreshWishlistEngine,
 )

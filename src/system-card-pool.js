@@ -43,6 +43,7 @@ export function systemCardGroupRows(categoryOrKey, groupIndex, options = {}) {
   if (isSystemCardGroupDeleted(category, groupIndex)) return []
   if (options.respectLocked !== false && isSystemCardGroupLocked(category.key, groupIndex)) return []
   const hidden = new Set(settings.systemHiddenCardIds || [])
+  const disabled = new Set(settings.systemDisabledCardIds || [])
   const edits = settings.systemCardEdits || {}
   const rows = (group.cards || []).flatMap((sourceText, cardIndex) => {
     const id = `${category.key}:${groupIndex}:${cardIndex}`
@@ -56,6 +57,7 @@ export function systemCardGroupRows(categoryOrKey, groupIndex, options = {}) {
       categoryKey: category.key,
       categoryLabel: category.label || category.key,
       custom: false,
+      off: disabled.has(id),
     }] : []
   })
   const customRows = (settings.systemCustomCards || [])
@@ -68,6 +70,7 @@ export function systemCardGroupRows(categoryOrKey, groupIndex, options = {}) {
       categoryKey: category.key,
       categoryLabel: category.label || category.key,
       custom: true,
+      off: card.off === true || disabled.has(card.id),
     }))
     .filter((card) => card.text)
   return [...customRows, ...rows]
@@ -80,7 +83,7 @@ export function systemCategoryRows(categoryOrKey, options = {}) {
 }
 
 export function systemCategoryTexts(categoryKey, options = {}) {
-  return [...new Set(systemCategoryRows(categoryKey, options).map((row) => row.text).filter(Boolean))]
+  return [...new Set(systemCategoryRows(categoryKey, options).filter((row) => !row.off).map((row) => row.text).filter(Boolean))]
 }
 
 export function systemCategoryHasVisibleGroups(categoryOrKey) {

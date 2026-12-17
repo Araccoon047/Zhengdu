@@ -3,7 +3,8 @@ export const EXPORT_CATEGORIES = [
   { key: 'cards', label: '字卡', hint: '每个联系人的字卡和字卡分组' },
   { key: 'stickers', label: '表情包', hint: '表情包文件、分组和使用分配' },
   { key: 'chats', label: '聊天与朋友圈', hint: '聊天记录、群聊消息和朋友圈动态' },
-  { key: 'settings', label: '网站设置', hint: '主题、纪念日、背景、TA 的回复、AI 等设置' },
+  { key: 'settings', label: '网站设置', hint: '主题、纪念日、背景、TA 的回复等设置' },
+  { key: 'widgets', label: '小组件', hint: '组件配置、尺寸、页面位置和显示参数' },
   { key: 'album', label: '相册照片', hint: '相册中的全部照片和自定义合集' },
   { key: 'wishlist', label: '许愿订单与票夹', hint: '订单、票夹、愿望物品、限购和商店设置' },
   { key: 'music', label: '音乐', hint: '音乐库、歌单、收藏、播放记录、设置和本地音频文件' },
@@ -30,14 +31,15 @@ export const CORE_STORAGE_KEYS = new Set([
 ])
 
 export const APP_STORAGE_GROUPS = {
-  wishlist: ['zhengdu_wishlist_'],
+  wishlist: ['zhengdu_wishlist_', 'zhengdu_market_'],
+  widgets: ['zhengdu_widget_app_v1'],
   music: ['zhengdu_music_'],
   mailbox: ['zhengdu_mailbox_'],
   calendar: ['zhengdu_calendar_', 'zhengdu_memorials_', 'zhengdu_anniversary_reminder_'],
-  period: ['zhengdu_period_'],
+  period: ['zhengdu_period_', 'zhengdu_mochi_period'],
   questionnaire: ['zhengdu_questionnaire_'],
   accounting: ['zhengdu_accounting_'],
-  tarot: ['zhengdu_divination_', 'zhengdu_decision_history_'],
+  tarot: ['zhengdu_divination_', 'zhengdu_decision_'],
   pomodoro: ['zhengdu_pomodoro_'],
   avatarLib: ['zhengdu_avatar_'],
   runtime: [],

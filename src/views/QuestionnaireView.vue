@@ -600,13 +600,16 @@ onUnmounted(() => clearInterval(thinkingTimer))
 }
 .qn-back {
   flex: none;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--theme-border-soft);
-  border-radius: 9px;
-  background: var(--theme-soft);
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--theme-text);
-  font-size: 13px;
+  font-size: 24px;
+  line-height: 1;
   cursor: pointer;
 }
 .qn-page-head > div {

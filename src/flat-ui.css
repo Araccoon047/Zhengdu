@@ -23,21 +23,21 @@
 }
 
 /* ---------- 卡片 / 弹窗 / 面板 ---------- */
-[class*="card"],
+[class*="card"]:not(.detail-card),
 [class*="dialog"],
 [class*="modal"],
-[class*="sheet"],
+[class*="sheet"]:not(.gift-sheet):not(.gift-sheet-layer),
 [class*="panel"],
 [class*="popup"],
 [class*="window"],
-[class*="overlay"] {
+[class*="overlay"]:not(.gift-sheet-layer) {
   box-shadow: none !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
 
 /* ---------- 按钮 ---------- */
-button,
+button:not(.message-toast):not(.transfer-bubble):not(.call-function-card):not(.gift-row),
 [class*="btn"],
 [class*="button"] {
   box-shadow: none !important;
@@ -47,7 +47,7 @@ button,
 }
 
 /* ---------- 蒙层 / 遮罩：保留半透明压暗，但不再毛玻璃 ---------- */
-[class*="layer"],
+[class*="layer"]:not(.gift-sheet-layer),
 [class*="mask"],
 [class*="scrim"],
 [class*="backdrop"] {
@@ -62,7 +62,6 @@ button,
 .home-pager,
 .dock-tilt,
 .settings-fixed-head,
-.message-toast,
 .music-float,
 .pomo-float,
 .qn-sticky,
@@ -75,7 +74,6 @@ button,
 
 .app-topbar,
 .global-dock,
-.message-toast,
 .music-float,
 .pomo-float,
 .qn-sticky,

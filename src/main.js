@@ -4,11 +4,14 @@ import './theme/tokens.css'
 import './theme/echoes.css'
 import './style.css'
 import './flat-ui.css'
+import './world-sense.css'
+import './calendar-reference.css'
 import './theme/peach.css'
 import './theme/thin-cocoa.css'
 import './theme/daidai-tu.css'
 import './theme/berlin-snow.css'
 import './theme/faint-silk.css'
+import './market-ui.css'
 
 async function bootstrap() {
   await initializePersistence()
