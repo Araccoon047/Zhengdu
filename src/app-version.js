@@ -1,10 +1,35 @@
-export const APP_VERSION = '3.0.2'
+export const APP_VERSION = '3.0.3'
 export const APP_VERSION_NAME = `Zhengdu${APP_VERSION}`
 
 const ANNOUNCEMENT_SEEN_KEY = 'zhengdu_notice_seen_version_v1'
 
 // 以后升级版本时：更新 APP_VERSION，并在这里新增对应版本的公告内容。
 export const VERSION_ANNOUNCEMENTS = {
+  '3.0.3': {
+    version: '3.0.3',
+    versionName: APP_VERSION_NAME,
+    eyebrow: 'ZHENGDU UPDATE NOTICE',
+    title: '争渡 3.0.3 更新公告',
+    lead: '本次为修复更新：从 2.x 或早期 3.0.x 直接升级的设备，首页新增的 APP 会自动补回。',
+    pages: [
+      {
+        id: 'v303',
+        tab: '3.0.3 · 升级修复',
+        title: '争渡 3.0.3 · 首页 APP 补全',
+        summary: '修复旧版本升级后新增 APP 不显示的问题',
+        items: [
+          {
+            title: '新 APP 自动补回',
+            text: '修复从 2.x 或早期 3.0.x 直接升级后，「世界感知」「我想要这个！」「小组件」「便签」等新增 APP 在首页不出现的问题。升级后打开会自动补回默认位置，也可以自行拖动排序。',
+          },
+          {
+            title: '主动隐藏的保持隐藏',
+            text: '如果你之前自己移除过某个图标，它不会被强行加回来，仍按你的设置保持隐藏。',
+          },
+        ],
+      },
+    ],
+  },
   '3.0.2': {
     version: '3.0.2',
     versionName: APP_VERSION_NAME,

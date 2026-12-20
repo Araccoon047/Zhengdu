@@ -475,6 +475,7 @@ export const defaultSettings = {
   homeLayout: DEFAULT_HOME_LAYOUT.map((item) => ({ ...item })),
   homeLayoutHiddenIds: [],
   homeLayoutDefaultIds: DEFAULT_HOME_LAYOUT.map((item) => item.id),
+  homeLayoutSchemaVersion: 2,
   // 被锁定的系统预设字卡分组（'main:3' 这种 key），锁定的组不参与抽卡
   systemLockedCardGroups: [],
   systemDeletedCardGroups: [],
@@ -628,12 +629,13 @@ function normalize(saved = {}) {
         .filter(Boolean)
     ),
   ]
-  const savedHomeLayoutList = Array.isArray(saved.homeLayout)
-    ? saved.homeLayout.filter((item) => item && typeof item.id === 'string')
-    : []
-  const homeLayoutKnownDefaultIds = Array.isArray(saved.homeLayoutDefaultIds)
+  // 3.0.2 之前的版本没有记录过默认图标清单。这类旧数据升级时必须把新版本新增的图标补回来，
+  // 否则保存过首页布局的设备（从 2.x 直接升上来很常见）会看不到「世界感知」「我想要这个！」等新 APP。
+  const layoutSchemaVersion = Number(saved.homeLayoutSchemaVersion)
+  const legacyLayoutSchema = !Number.isFinite(layoutSchemaVersion) || layoutSchemaVersion < 2
+  const homeLayoutKnownDefaultIds = Array.isArray(saved.homeLayoutDefaultIds) && !legacyLayoutSchema
     ? new Set(saved.homeLayoutDefaultIds.map((id) => String(id || '').trim()).filter(Boolean))
-    : new Set(savedHomeLayoutList.length ? DEFAULT_HOME_LAYOUT.map((item) => item.id) : [])
+    : new Set()
   const replyCardCountMin = clampNumber(saved.replyCardCountMin, 1, 10, 1)
   const replyCardCountMax = Math.max(
     replyCardCountMin,
@@ -934,6 +936,7 @@ function normalize(saved = {}) {
     homeLayout: normalizeHomeLayout(saved.homeLayout, new Set(homeLayoutHiddenIds), homeLayoutKnownDefaultIds),
     homeLayoutHiddenIds,
     homeLayoutDefaultIds: DEFAULT_HOME_LAYOUT.map((item) => item.id),
+    homeLayoutSchemaVersion: 2,
     systemLockedCardGroups: [
       ...new Set(
         (Array.isArray(saved.systemLockedCardGroups) ? saved.systemLockedCardGroups : [])
