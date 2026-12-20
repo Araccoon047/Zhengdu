@@ -387,15 +387,18 @@ function setTaMusicAction(text) {
 function markRequestTime() {
   try { localStorage.setItem(REQUEST_TIME_KEY, String(Date.now())) } catch {}
 }
+function hasPendingTogetherInvite(cid) {
+  return Boolean(cid) && musicState.invites.some((item) => item && item.cid === cid && item.status === 'waiting')
+}
 function scheduleInvite(track) {
   clearTimeout(inviteTimer)
   inviteTimer = null
   if (!track || !requestCooldownReady() || !chance(musicSettings.requestChance, musicSettings.requestChanceRandom)) return
   const cid = currentMusicContactId()
-  if (!cid) return
+  if (!cid || musicState.withContactId || hasPendingTogetherInvite(cid)) return
   inviteTimer = setTimeout(() => {
     inviteTimer = null
-    if (!requestCooldownReady()) return
+    if (!requestCooldownReady() || musicState.withContactId || hasPendingTogetherInvite(cid)) return
     markRequestTime()
     createMusicInvite(null, cid)
   }, 5000)
@@ -450,6 +453,9 @@ export function pushSongToChat(track, contactId = '', options = {}) {
     sourceGroup: options.source || '推歌',
   }, cid)
   if (!message) return null
+  if (musicState.withContactId === cid && musicState.currentId !== target.id && !musicState.queue.includes(target.id)) {
+    musicState.queue = [...musicState.queue, target.id]
+  }
   setTaMusicAction(`${contactMusicName(cid)} 给你推了一首《${target.name || '未命名歌曲'}》`, cid)
   persistAll()
   return message
@@ -1140,7 +1146,7 @@ export function cancelListenInvite(inviteId) {
 
 export function createMusicInvite(track, contactId = '') {
   const cid = contactId || currentMusicContactId()
-  if (!cid) return null
+  if (!cid || musicState.withContactId === cid || hasPendingTogetherInvite(cid)) return null
   const invite = {
     id: `mi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     trackId: track?.id || '',

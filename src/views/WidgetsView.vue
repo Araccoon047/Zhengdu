@@ -5,7 +5,7 @@ import MusicWidgetCard from '../components/MusicWidgetCard.vue'
 import PhotoCarouselCard from '../components/PhotoCarouselCard.vue'
 import WidgetPreviewCard from '../components/WidgetPreviewCard.vue'
 import { musicSettings } from '../music-player'
-import { settings } from '../settings'
+import { saveSettingsNow, settings } from '../settings'
 import { getAllMemorials } from '../anniversary-store'
 import { go } from '../store'
 import { wishlistState } from '../wishlist'
@@ -152,6 +152,7 @@ function addAndEdit(id) {
 function confirmEditor() {
   const id = editingId.value
   if (!id) return
+  saveSettingsNow()
   if (isWidgetAdded(id)) {
     editorOpen.value = false
     notify('组件设置已保存')
@@ -403,6 +404,9 @@ function wideCrop(title = '裁剪照片', aspectRatio = 16 / 9) {
 }
 function widgetImageCrop(id, key) {
   if (key === 'avatar1' || key === 'avatar2') return squareCrop('裁剪头像', 'circle')
+  if (key === 'background' && ['clock-widget', 'countdown-widget', 'clock-note-widget', 'clock-mini-widget', 'clock-calendar-wide', 'clock-calendar-large', 'time-panel-widget', 'minimal-weather-time-widget', 'couple-days-widget'].includes(id)) {
+    return wideCrop('裁剪背景图片', 2)
+  }
   if ((id === 'daily-note-mini' || id === 'daily-note-wide' || id === 'daily-note-large') && key === 'photo') {
     return squareCrop('裁剪日常便条头像', 'circle')
   }
@@ -422,6 +426,7 @@ function widgetImageCrop(id, key) {
 }
 function settingImageCrop(key) {
   if (key === 'anniversaryAvatarA' || key === 'anniversaryAvatarB') return squareCrop('裁剪纪念日头像', 'circle')
+  if (key === 'timeCardBackground') return wideCrop('裁剪时差背景图片', 2)
   return wideCrop('裁剪背景图片', 16 / 9)
 }
 function isCircleImage(id, key) {
@@ -574,6 +579,20 @@ function fieldSelect(event, field) {
             <template v-else-if="editingId === 'time-card'">
               <label class="widget-form-row"><span>卡片颜色</span><input v-model="settings.timeCardColor" type="color" /></label>
               <label class="widget-form-row"><span>文字颜色</span><input v-model="settings.timeCardTextColor" type="color" /></label>
+              <div class="widget-form-row widget-image-row">
+                <span>背景图片</span>
+                <span class="widget-image-control">
+                  <label class="widget-image-slot wide">
+                    <input type="file" accept="image/*" @change="pickSettingImage($event, 'timeCardBackground')" />
+                    <img v-if="settings.timeCardBackground" :src="settings.timeCardBackground" alt="" />
+                    <i v-else>＋</i>
+                  </label>
+                  <small class="widget-image-tip">{{ settings.timeCardBackground ? '点击预览图可从系统相册更换' : '点击预览图从系统相册上传' }}</small>
+                  <button type="button" class="widget-image-pick" @click="openAlbumPicker({ scope: 'settings', key: 'timeCardBackground', label: '背景图片' })">从照片 APP 选择</button>
+                  <button v-if="settings.timeCardBackground" type="button" @click="clearSettingImage('timeCardBackground')">清除</button>
+                </span>
+              </div>
+              <label v-if="settings.timeCardBackground" class="widget-form-row"><span>背景图片不透明度</span><span class="widget-radius-control"><input v-model.number="settings.timeCardBackgroundOpacity" type="range" min="0" max="100" step="1" /><b>{{ settings.timeCardBackgroundOpacity }}%</b></span></label>
             </template>
             <template v-else-if="editingId === 'link-card'">
               <label class="widget-form-row"><span>卡片颜色</span><input v-model="settings.linkStatusCardColor" type="color" /></label>
@@ -691,7 +710,7 @@ function fieldSelect(event, field) {
                 </label>
                 <label v-else-if="field.type === 'color'" class="widget-form-row">
                   <span>{{ field.label }}</span>
-                  <input type="color" :value="fieldValue(field)" @input="changeConfig({ [field.key]: $event.target.value })" />
+                  <input type="color" :value="fieldValue(field) || '#171717'" @input="changeConfig({ [field.key]: $event.target.value })" />
                 </label>
                 <label v-else-if="field.type === 'toggle'" class="widget-form-row">
                   <span>{{ field.label }}</span>

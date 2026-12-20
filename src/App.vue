@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { store, go, requestGroupCreate } from './store'
 import { saveSettingsNow, settings } from './settings'
+import { markAnnouncementSeen, shouldShowAnnouncementOnLaunch } from './app-version'
 import { loadStickerLibrary } from './stickers'
 import { backgroundLayerStyle } from './background-style'
 import { normalizeImageUrl } from './image-utils'
@@ -87,13 +88,10 @@ const views = {
 }
 
 const current = computed(() => views[store.page] || HomeView)
-const WELCOME_NOTICE_KEY = 'zhengdu_welcome_notice_seen_v1'
-const welcomeNoticeOpen = ref((() => {
-  try { return localStorage.getItem(WELCOME_NOTICE_KEY) !== '1' } catch { return true }
-})())
+const welcomeNoticeOpen = ref(shouldShowAnnouncementOnLaunch())
 function closeWelcomeNotice() {
   welcomeNoticeOpen.value = false
-  try { localStorage.setItem(WELCOME_NOTICE_KEY, '1') } catch {}
+  markAnnouncementSeen()
 }
 const launchSplashVisible = ref(false)
 const launchSplashReady = ref(false)

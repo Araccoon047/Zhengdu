@@ -59,7 +59,7 @@ public class NativeBridge {
 
     @JavascriptInterface
     public String getAppVersion() {
-        return "Zhengdu3.0";
+        return "Zhengdu3.0.2";
     }
 
     @JavascriptInterface

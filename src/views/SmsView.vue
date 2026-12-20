@@ -112,9 +112,9 @@ const selectingCards = computed(() => {
     : chatState.selectingContactId === active.value.id
 })
 const MESSAGE_PAGE_SIZE = 80
-const draft = ref('')
 const chatRef = ref(null)
 const chatField = ref(null)
+const composerHasText = ref(false)
 const visibleMessageLimit = ref(MESSAGE_PAGE_SIZE)
 const currentMessages = computed(() =>
   (active.value?.messages || []).filter((message) => message && typeof message === 'object' && !Array.isArray(message))
@@ -463,13 +463,20 @@ function openWishOrderMessage(message) {
   go('wishlist')
 }
 
-const chatPlaceholder = computed(() => {
-  if (!batchSendMode.value) return ''
-  return settings.enterForNewline
-    ? '输入要预存的消息…（Ctrl + Enter 预存）'
-    : '输入要预存的消息…（Enter 预存）'
-})
-
+function composerValue() {
+  return String(chatField.value?.value ?? '')
+}
+function setComposerValue(value) {
+  const next = String(value ?? '')
+  if (chatField.value) chatField.value.value = next
+  composerHasText.value = Boolean(next.trim())
+  nextTick(resizeComposer)
+}
+function handleComposerInput(event) {
+  const hasText = Boolean(String(event.target?.value || '').trim())
+  if (composerHasText.value !== hasText) composerHasText.value = hasText
+  resizeComposer()
+}
 function resizeComposer() {
   const field = chatField.value
   if (!field) return
@@ -496,6 +503,7 @@ function handleComposerCompositionStart() {
 
 function handleComposerCompositionEnd() {
   composerComposing = false
+  nextTick(resizeComposer)
 }
 function outgoingPreview(payload) {
   if (!payload) return ''
@@ -896,7 +904,7 @@ function makeProactive() {
   scrollBottom()
 }
 
-function messageSourceLabels(message) {
+function rawMessageSourceLabels(message) {
   if (!message || message.from !== 'other') return []
   if (Array.isArray(message.sourceLabels) && message.sourceLabels.length) {
     return [...new Set(message.sourceLabels.filter(Boolean))]
@@ -906,6 +914,10 @@ function messageSourceLabels(message) {
   if (message.sourceCategory) labels.push(message.sourceCategory)
   if (message.sourceGroup) labels.push(message.sourceGroup)
   return [...new Set(labels)]
+}
+function messageSourceLabels(message) {
+  if (!activeIsGroup.value && active.value?.hideCardSourceLabels === true) return []
+  return rawMessageSourceLabels(message)
 }
 
 function worldSenseCardRows(message) {
@@ -984,7 +996,7 @@ function recallBatchMessages(message) {
   return messages.filter((item) => item && typeof item === 'object' && item.sendBatchId === message.sendBatchId && item.recalled)
 }
 function isRecallBatchAggregate(message) {
-  return Boolean(message?.recalled && message.sendBatchId && recallBatchMessages(message).length > 2)
+  return Boolean(message?.recalled && message.sendBatchId && recallBatchMessages(message).length > 1)
 }
 function shouldRenderMessage(message) {
   if (!message || typeof message !== 'object') return false
@@ -999,6 +1011,7 @@ function recallBatchLines(message) {
   }).filter(Boolean)
 }
 function recalledCanPeek(message) {
+  if (hasCardRetraction(message)) return retractedCardSegments(message).length > 0
   return isRecallBatchAggregate(message)
     ? recallBatchLines(message).length > 0
     : Boolean(recalledPeekText(message) || recalledPeekImage(message))
@@ -1012,7 +1025,7 @@ function toggleRecalledPeek(message) {
   messageMenuOpen.value = false
 }
 function hasCardRetraction(message) {
-  return Boolean(Array.isArray(message?.cardSegments) && message.cardSegments.length > 1 && Array.isArray(message?.cardRetracted) && message.cardRetracted.length)
+  return Boolean(!message?.recalled && Array.isArray(message?.cardSegments) && message.cardSegments.length > 1 && Array.isArray(message?.cardRetracted) && message.cardRetracted.length)
 }
 function liveCardText(message) {
   if (!hasCardRetraction(message)) return message?.text || ''
@@ -1248,7 +1261,7 @@ function recallCurrentMessage() {
 }
 
 function send() {
-  const text = draft.value.trim()
+  const text = composerValue().trim()
   if (!text) return
   const quote = quoteTarget.value
   dispatchOutgoing({
@@ -1259,10 +1272,9 @@ function send() {
     quoteImgId: quote?.quoteImgId || '',
     quoteId: quote?.quoteId || '',
   })
-  draft.value = ''
+  setComposerValue('')
   quoteTarget.value = null
   menuOpen.value = false
-  nextTick(resizeComposer)
   scrollBottom()
 }
 
@@ -1482,11 +1494,10 @@ async function onPhotoFiles(event) {
     try {
       const src = await imageFileToDataUrl(file, 1600, 0.84)
       if (!src) continue
-      const typed = draft.value.trim()
+      const typed = composerValue().trim()
       if (settings.mergeTextImage && firstPhoto && typed) {
         dispatchOutgoing({ type: 'photo', src, text: typed })
-        draft.value = ''
-        nextTick(resizeComposer)
+        setComposerValue('')
       } else {
         dispatchOutgoing({
           type: 'photo',
@@ -1643,10 +1654,6 @@ watch(
   }
 )
 
-watch(
-  draft,
-  () => nextTick(resizeComposer)
-)
 watch(
   () => active.value?.id || '',
   () => {
@@ -1860,7 +1867,10 @@ onUnmounted(() => {
                     <div class="bubble recalled recall-bubble" :class="[m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other', { clickable: recalledCanPeek(m), expanded: isRecalledPeekOpen(m) }]">
                       <span class="recall-label">{{ m.from === 'me' ? '你' : '对方' }}撤回了一条消息</span>
                       <div v-if="isRecalledPeekOpen(m)" class="recall-peek-inline recall-inline-content">
-                        <template v-if="isRecallBatchAggregate(m)">
+                        <template v-if="hasCardRetraction(m)">
+                          <span v-for="(segment, index) in retractedCardSegments(m)" :key="index" class="recall-peek-line">{{ segment }}</span>
+                        </template>
+                        <template v-else-if="isRecallBatchAggregate(m)">
                           <span v-for="(line, index) in recallBatchLines(m)" :key="index" class="recall-peek-line">{{ line }}</span>
                         </template>
                         <template v-else>
@@ -1942,12 +1952,18 @@ onUnmounted(() => {
                   @contextmenu.prevent.stop="handleMessageContentClick(m)"
                 >
                   <div v-if="hasCardRetraction(m)" class="recall-message-stack card-recall-stack">
-                    <div class="bubble" :class="m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other'">
+                    <div v-if="liveCardText(m)" class="bubble" :class="m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other'">
                       {{ liveCardText(m) }}
-                      <button type="button" class="card-recall-toggle" :aria-expanded="isCardRecallOpen(m)" @click.stop="toggleCardRecall(m)">撤回了 {{ retractedCardSegments(m).length }} 张字卡 {{ isCardRecallOpen(m) ? '▴' : '▾' }}</button>
                     </div>
-                    <div v-if="isCardRecallOpen(m)" class="bubble card-recall-detail" :class="m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other'" @click.stop="toggleCardRecall(m)">
-                      <span v-for="(segment, index) in retractedCardSegments(m)" :key="index" class="card-recall-row">（已撤回）{{ segment }}</span>
+                    <div
+                      class="bubble recalled recall-bubble"
+                      :class="[m.from === 'me' ? 'echoes-bubble-user' : 'echoes-bubble-other', { clickable: recalledCanPeek(m), expanded: isRecalledPeekOpen(m) }]"
+                      @click.stop="toggleRecalledPeek(m)"
+                    >
+                      <span class="recall-label">{{ m.from === 'me' ? '你' : '对方' }}撤回了一条消息</span>
+                      <div v-if="isRecalledPeekOpen(m)" class="recall-peek-inline recall-inline-content">
+                        <span v-for="(segment, index) in retractedCardSegments(m)" :key="index" class="recall-peek-line">{{ segment }}</span>
+                      </div>
                     </div>
                   </div>
 
@@ -2085,7 +2101,7 @@ onUnmounted(() => {
                         <span v-if="quoteModelForMessage(m).text">{{ quoteModelForMessage(m).text }}</span>
                       </button>
                       <template v-if="m.text">{{ m.text }}</template>
-                      <template v-else-if="messageSourceLabels(m).includes('世界感知')">世界感知卡 · 旧记录内容缺失</template>
+                      <template v-else-if="rawMessageSourceLabels(m).includes('世界感知')">世界感知卡 · 旧记录内容缺失</template>
                     </div>
                     <span v-if="messageSourceLabels(m).length" class="msg-meta msg-meta-inline">
                       <span v-for="label in messageSourceLabels(m)" :key="label" class="msg-source">{{ label }}</span>
@@ -2269,21 +2285,26 @@ onUnmounted(() => {
 
           <form class="echoes-input-area chat-input-area" @submit.prevent="send">
             <button class="sticker-btn" type="button" aria-label="表情包" @click.stop="toggleStickerPanel">
-              <span>☺</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 4.5h14v9.5l-5 5H5A1.5 1.5 0 0 1 3.5 17.5V6A1.5 1.5 0 0 1 5 4.5Z" />
+                <path d="M19 14h-4a1 1 0 0 0-1 1v4" />
+                <circle cx="8.5" cy="10" r=".7" fill="currentColor" stroke="none" />
+                <circle cx="15.5" cy="10" r=".7" fill="currentColor" stroke="none" />
+                <path d="M9 13.5c1.6 1.1 4.4 1.1 6 0" />
+              </svg>
             </button>
             <textarea
               ref="chatField"
-              v-model="draft"
               class="echoes-chat-input chat-field"
               rows="1"
               maxlength="200"
-              :placeholder="chatPlaceholder"
+              @input="handleComposerInput"
               @focus="onComposerFocus"
               @keydown.enter="handleComposerEnter"
               @compositionstart="handleComposerCompositionStart"
               @compositionend="handleComposerCompositionEnd"
             ></textarea>
-            <button class="chat-send-btn" type="submit" aria-label="发送" title="发送" :disabled="!draft.trim()">
+            <button class="chat-send-btn" type="submit" aria-label="发送" title="发送" :disabled="!composerHasText">
               ✈
             </button>
             <button
@@ -3507,6 +3528,14 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
+.sticker-btn {
+  justify-content: center;
+}
+.sticker-btn svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
 .sticker-btn,
 .chat-more-btn {
   flex: none;

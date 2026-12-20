@@ -450,8 +450,12 @@ export const defaultSettings = {
   anniversaryAvatarA: '',
   anniversaryAvatarB: '',
   anniversaryBackground: '',
-    anniversaryBackgroundOpacity: 60,
+  anniversaryBackgroundOpacity: 60,
   anniversaryCardSize: '4x2',
+  timeCardColor: '',
+  timeCardTextColor: '',
+  timeCardBackground: '',
+  timeCardBackgroundOpacity: 100,
   timeCardSize: '2x1',
   linkStatusCardSize: '2x1',
   // 首页「今天 TA 想对你说」卡片
@@ -469,6 +473,8 @@ export const defaultSettings = {
   // 后台保活：套壳 APP 时循环播放静音音频，防止切后台 JS 定时器被冻结
   keepAliveEnabled: false,
   homeLayout: DEFAULT_HOME_LAYOUT.map((item) => ({ ...item })),
+  homeLayoutHiddenIds: [],
+  homeLayoutDefaultIds: DEFAULT_HOME_LAYOUT.map((item) => item.id),
   // 被锁定的系统预设字卡分组（'main:3' 这种 key），锁定的组不参与抽卡
   systemLockedCardGroups: [],
   systemDeletedCardGroups: [],
@@ -512,16 +518,23 @@ function normalizeLayoutSize(item) {
   return w >= 1 && w <= 4 && h >= 1 && h <= 8 ? { w, h } : {}
 }
 
-function normalizeHomeLayout(savedLayout) {
-  const savedById = new Map(
-    (Array.isArray(savedLayout) ? savedLayout : [])
-      .filter((item) => item && typeof item.id === 'string')
-      .map((item) => [item.id, item])
-  )
+function normalizeHomeLayout(savedLayout, hiddenIds = new Set(), knownDefaultIds = new Set(DEFAULT_HOME_LAYOUT.map((item) => item.id))) {
+  const hidden = hiddenIds instanceof Set ? hiddenIds : new Set(hiddenIds || [])
+  const knownDefaults = knownDefaultIds instanceof Set ? knownDefaultIds : new Set(knownDefaultIds || [])
+  const savedList = (Array.isArray(savedLayout) ? savedLayout : [])
+    .filter((item) => item && typeof item.id === 'string')
+  const savedById = new Map(savedList.map((item) => [item.id, item]))
   const retired = ['coin', 'checkin', 'askRecords']
   const hasRetired = retired.some((id) => savedById.has(id))
-  const normalized = DEFAULT_HOME_LAYOUT.map((defaultItem) => {
-    const saved = hasRetired ? {} : (savedById.get(defaultItem.id) || {})
+  if (hasRetired) savedById.clear()
+  const hasSavedLayout = savedList.length > 0 && !hasRetired
+  const includeDefault = (defaultItem) => {
+    if (hidden.has(defaultItem.id)) return false
+    if (!hasSavedLayout) return true
+    return savedById.has(defaultItem.id) || !knownDefaults.has(defaultItem.id)
+  }
+  const normalized = DEFAULT_HOME_LAYOUT.filter(includeDefault).map((defaultItem) => {
+    const saved = savedById.get(defaultItem.id) || {}
     const legacyWishlistPage = defaultItem.id === 'wishlist' && Number(saved.page) === 1 && Number(saved.x) === 1 && Number(saved.y) === 2
     return {
       id: defaultItem.id,
@@ -533,7 +546,7 @@ function normalizeHomeLayout(savedLayout) {
   })
   const defaultIds = new Set(DEFAULT_HOME_LAYOUT.map((item) => item.id))
   const optionalWidget = savedById.get('wish-widget')
-  if (optionalWidget && !defaultIds.has('wish-widget')) {
+  if (optionalWidget && !hidden.has('wish-widget') && !defaultIds.has('wish-widget')) {
     const legacyWidgetPage = Number(optionalWidget.page) === 1 && Number(optionalWidget.x) === 2 && Number(optionalWidget.y) === 2
     normalized.push({
       id: 'wish-widget',
@@ -544,7 +557,7 @@ function normalizeHomeLayout(savedLayout) {
     })
   }
   for (const [id, savedItem] of savedById) {
-    if (defaultIds.has(id) || id === 'wish-widget' || !OPTIONAL_HOME_WIDGET_IDS.has(id)) continue
+    if (hidden.has(id) || defaultIds.has(id) || id === 'wish-widget' || !OPTIONAL_HOME_WIDGET_IDS.has(id)) continue
     normalized.push({
       id,
       page: normalizeLayoutPage(savedItem.page, 2),
@@ -608,6 +621,19 @@ function normalize(saved = {}) {
   const legacyReplyMax = clampNumber(saved.maxReplyCards, 1, 10, 1)
   const legacyAvatarFrameSkin = String(saved.avatarFrameSkin || defaultSettings.avatarFrameSkin)
   const splashSettings = normalizeSplashSettings(saved)
+  const homeLayoutHiddenIds = [
+    ...new Set(
+      (Array.isArray(saved.homeLayoutHiddenIds) ? saved.homeLayoutHiddenIds : [])
+        .map((id) => String(id || '').trim())
+        .filter(Boolean)
+    ),
+  ]
+  const savedHomeLayoutList = Array.isArray(saved.homeLayout)
+    ? saved.homeLayout.filter((item) => item && typeof item.id === 'string')
+    : []
+  const homeLayoutKnownDefaultIds = Array.isArray(saved.homeLayoutDefaultIds)
+    ? new Set(saved.homeLayoutDefaultIds.map((id) => String(id || '').trim()).filter(Boolean))
+    : new Set(savedHomeLayoutList.length ? DEFAULT_HOME_LAYOUT.map((item) => item.id) : [])
   const replyCardCountMin = clampNumber(saved.replyCardCountMin, 1, 10, 1)
   const replyCardCountMax = Math.max(
     replyCardCountMin,
@@ -899,11 +925,15 @@ function normalize(saved = {}) {
     keepAliveEnabled: saved.keepAliveEnabled === true,
     timeCardColor: normalizeHexColor(saved.timeCardColor),
     timeCardTextColor: normalizeHexColor(saved.timeCardTextColor),
+    timeCardBackground: typeof saved.timeCardBackground === 'string' ? saved.timeCardBackground : '',
+    timeCardBackgroundOpacity: clampNumber(saved.timeCardBackgroundOpacity, 0, 100, 100),
     timeCardSize: normalizeCardSize(saved.timeCardSize, defaultSettings.timeCardSize),
     linkStatusCardColor: normalizeHexColor(saved.linkStatusCardColor),
     linkStatusCardTextColor: normalizeHexColor(saved.linkStatusCardTextColor),
     linkStatusCardSize: normalizeCardSize(saved.linkStatusCardSize, defaultSettings.linkStatusCardSize),
-    homeLayout: normalizeHomeLayout(saved.homeLayout),
+    homeLayout: normalizeHomeLayout(saved.homeLayout, new Set(homeLayoutHiddenIds), homeLayoutKnownDefaultIds),
+    homeLayoutHiddenIds,
+    homeLayoutDefaultIds: DEFAULT_HOME_LAYOUT.map((item) => item.id),
     systemLockedCardGroups: [
       ...new Set(
         (Array.isArray(saved.systemLockedCardGroups) ? saved.systemLockedCardGroups : [])

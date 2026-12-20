@@ -1,5 +1,5 @@
 ﻿import { reactive, watch } from 'vue'
-import { settings } from './settings'
+import { saveSettingsNow, settings } from './settings'
 
 export const WIDGET_CATEGORIES = [
   { id: 'relationship', label: '关系与陪伴' },
@@ -84,6 +84,10 @@ const MUSIC_COVER_FIELD = {
   type: 'image',
   note: '不设置时显示当前播放歌曲的封面',
 }
+const TIME_WIDGET_BACKGROUND_FIELDS = [
+  { key: 'background', label: '背景图片', type: 'image' },
+  { key: 'backgroundOpacity', label: '背景图不透明度', type: 'range', min: 0, max: 100, step: 1, suffix: '%' },
+]
 
 export const EXTRA_WIDGET_SCHEMA = {
   'music-vinyl-wide': [
@@ -133,6 +137,7 @@ export const EXTRA_WIDGET_SCHEMA = {
     { key: 'showProgress', label: '显示进度', type: 'toggle' },
   ],
   'clock-note-widget': [
+    ...TIME_WIDGET_BACKGROUND_FIELDS,
     { key: 'mood', label: '右上角小字', type: 'text', maxlength: 24 },
     { key: 'sentence', label: '底部句子', type: 'text', maxlength: 40 },
     { key: 'use24Hour', label: '24 小时制', type: 'toggle' },
@@ -185,6 +190,7 @@ export const EXTRA_WIDGET_SCHEMA = {
   ],
   'couple-days-widget': [
     { key: 'memorialId', label: '显示哪个纪念日', type: 'memorial' },
+    ...TIME_WIDGET_BACKGROUND_FIELDS,
     { key: 'avatar1', label: '左边头像', type: 'image' },
     { key: 'avatar2', label: '右边头像', type: 'image' },
     { key: 'caption', label: '名字小字', type: 'text', maxlength: 20 },
@@ -258,9 +264,18 @@ export const EXTRA_WIDGET_SCHEMA = {
     { key: 'showText', label: '显示朋友圈正文', type: 'toggle' },
     { key: 'showMedia', label: '显示朋友圈配图', type: 'toggle' },
   ],
+  'clock-widget': [
+    ...TIME_WIDGET_BACKGROUND_FIELDS,
+    { key: 'accent', label: '文字颜色', type: 'color' },
+  ],
+  'countdown-widget': [
+    ...TIME_WIDGET_BACKGROUND_FIELDS,
+    { key: 'accent', label: '文字颜色', type: 'color' },
+  ],
   'clock-mini-widget': [
     { key: 'showClock', label: '显示表盘', type: 'toggle' },
     { key: 'showSeconds', label: '显示秒数', type: 'toggle' },
+    ...TIME_WIDGET_BACKGROUND_FIELDS,
     { key: 'accent', label: '文字颜色', type: 'color' },
     { key: 'bg', label: '卡片底色', type: 'color' },
   ],
@@ -268,6 +283,7 @@ export const EXTRA_WIDGET_SCHEMA = {
     { key: 'showClock', label: '显示表盘', type: 'toggle' },
     { key: 'showSeconds', label: '显示秒数', type: 'toggle' },
     { key: 'showWeek', label: '显示一周日期', type: 'toggle' },
+    ...TIME_WIDGET_BACKGROUND_FIELDS,
     { key: 'accent', label: '文字颜色', type: 'color' },
     { key: 'bg', label: '卡片底色', type: 'color' },
   ],
@@ -275,6 +291,7 @@ export const EXTRA_WIDGET_SCHEMA = {
     { key: 'showClock', label: '显示表盘', type: 'toggle' },
     { key: 'showSeconds', label: '显示秒数', type: 'toggle' },
     { key: 'showWeek', label: '显示一周日期', type: 'toggle' },
+    ...TIME_WIDGET_BACKGROUND_FIELDS,
     { key: 'accent', label: '文字颜色', type: 'color' },
     { key: 'bg', label: '卡片底色', type: 'color' },
   ],
@@ -347,6 +364,7 @@ export const EXTRA_WIDGET_SCHEMA = {
     { key: 'showWeather', label: '显示天气', type: 'toggle' },
     { key: 'weatherCity', label: '天气城市', type: 'weatherCity' },
     { key: 'dim', label: '白色蒙层', type: 'range', min: 0, max: 70, step: 1, suffix: '%' },
+    { key: 'accent', label: '文字颜色', type: 'color' },
   ],
   'minimal-weather-time-widget': [
     { key: 'background', label: '背景图片', type: 'image' },
@@ -355,6 +373,7 @@ export const EXTRA_WIDGET_SCHEMA = {
     { key: 'showWeather', label: '显示天气', type: 'toggle' },
     { key: 'weatherCity', label: '天气城市', type: 'weatherCity' },
     { key: 'dim', label: '背景暗度', type: 'range', min: 0, max: 70, step: 1, suffix: '%' },
+    { key: 'accent', label: '文字颜色', type: 'color' },
   ],
 }
 
@@ -366,8 +385,8 @@ const DEFAULT_CONFIGS = {
   'photo-single-widget': { photoId: '', photoIndex: 0, caption: '', fit: 'cover' },
   'week-calendar-widget': { showMonth: true, weekStartsMonday: true },
   'month-calendar-widget': { showWeekday: true },
-  'clock-widget': { use24Hour: true, showSeconds: true, label: '现在' },
-  'countdown-widget': { title: '下一次见面', date: '', note: '', memorialId: '' },
+  'clock-widget': { use24Hour: true, showSeconds: true, label: '现在', background: '', backgroundOpacity: 100, accent: '' },
+  'countdown-widget': { title: '下一次见面', date: '', note: '', memorialId: '', background: '', backgroundOpacity: 100, accent: '' },
   'mail-widget': { title: '未读来信', emptyText: '信箱很安静' },
   'lyrics-widget': { title: '此刻在听' },
   'music-vinyl-wide': { cover: '', showLyric: true, showProgress: true, accent: '#1d1c1a', bg: '#fbf8f2' },
@@ -377,23 +396,23 @@ const DEFAULT_CONFIGS = {
   'habit-widget': { title: '坚持', showTitle: true, weeks: 53, accent: '#c9a16b', useHistoryEstimate: true },
   'ledger-widget': { title: '本月支出', style: 'bar', accent: '#c08a72' },
   'music-mist-wide': { cover: '', sign: 'LOOKING FORWARD', source: '', blur: 26, dim: 42, accent: '#3f3d3a', showProgress: true },
-  'clock-note-widget': { mood: '呆萌猫猫头', sentence: 'Can i get a kiss? ☆ *:.', use24Hour: true, showSeconds: false, accent: '#161616' },
+  'clock-note-widget': { background: '', backgroundOpacity: 100, mood: '呆萌猫猫头', sentence: 'Can i get a kiss? ☆ *:.', use24Hour: true, showSeconds: false, accent: '#161616' },
   'photo-mini-widget': { photo1: '', photo2: '', photo3: '', caption: 'About Us', interval: 4, doodle: true, frame: '#ffffff' },
   'photo-trio-wide': { photo1: '', photo2: '', photo3: '', cap1: 'my daily', cap2: 'about us', cap3: 'wish', doodle: true, bg: '#ffffff' },
   'weather-widget': { background: '', backgroundOpacity: 52, avatar1: '', avatar2: '', note: '사랑해요 ♡' },
   'polaroid-widget': { photoId: '', ratio: '1:1', borderColor: '#ffffff', showCaption: true, caption: '', rotation: 0, fit: 'cover' },
   'days-photo-widget': { memorialId: '', photo: '', backgroundOpacity: 100, label: '和宝宝♡', monthText: '', daysText: '' },
   'couple-avatar-widget': { avatar1: '', avatar2: '', name1: 'nana', name2: 'bobo', pill1: 'I love you ♡', pill2: 'I want you to want me', bg: '#f7dede' },
-  'couple-days-widget': { memorialId: '', avatar1: '', avatar2: '', caption: 'with puppy ♡', daysText: '', dateText: '' },
+  'couple-days-widget': { memorialId: '', background: '', backgroundOpacity: 100, avatar1: '', avatar2: '', caption: 'with puppy ♡', daysText: '', dateText: '' },
   'couple-snow-widget': { memorialId: '', photo: '', backgroundOpacity: 80, avatar1: '', avatar2: '', caption: '和宝宝在一起', daysText: '', snow: true },
   'couple-album-widget': { memorialId: '', photo1: '', photo2: '', caption: 'love you ...', daysText: '' },
   'daily-note-mini': { background: '', backgroundOpacity: 58, showConfetti: true, photo: '', stickyNoteId: '', tag: 'daily', note: 'Hug ˚o O ˚', accent: '#a9c7d9' },
   'daily-note-wide': { background: '', backgroundOpacity: 58, showConfetti: true, photo: '', stickyNoteId: '', stickyNoteId2: '', tag: 'daily', note1: 'Hug ˚o O ˚ ✧', note2: 'Stop on a certain days ۰۪۫*', accent: '#a9c7d9' },
   'daily-note-large': { background: '', backgroundOpacity: 58, showConfetti: true, photo: '', stickyNoteId: '', stickyNoteId2: '', note1: 'Hug ˚o O ˚ ✧', note2: 'Stop on a certain days ۰۪۫*', showSeconds: true, accent: '#a9c7d9' },
   'moments-widget': { backgroundMode: 'transparent', background: '', backgroundOpacity: 100, showText: true, showMedia: true },
-  'clock-mini-widget': { showClock: true, showSeconds: true, accent: '#171717', bg: '#ffffff' },
-  'clock-calendar-wide': { showClock: true, showSeconds: true, showWeek: true, accent: '#171717', bg: '#ffffff' },
-  'clock-calendar-large': { showClock: true, showSeconds: true, showWeek: true, accent: '#171717', bg: '#ffffff' },
+  'clock-mini-widget': { showClock: true, showSeconds: true, background: '', backgroundOpacity: 100, accent: '#171717', bg: '#ffffff' },
+  'clock-calendar-wide': { showClock: true, showSeconds: true, showWeek: true, background: '', backgroundOpacity: 100, accent: '#171717', bg: '#ffffff' },
+  'clock-calendar-large': { showClock: true, showSeconds: true, showWeek: true, background: '', backgroundOpacity: 100, accent: '#171717', bg: '#ffffff' },
   'memo-mini-widget': { stickyNoteId: '', showPhoto: true, photo: '', background: '', backgroundOpacity: 72, day: '12', month: '11', year: '2026', line1: 'Cool—', line2: 'First Choice ☺', accent: '#1b1b1b' },
   'memo-wide-widget': { stickyNoteId: '', showPhoto: true, photo: '', background: '', backgroundOpacity: 72, day: '12', month: '11', year: '2026', line1: 'Cool—', line2: 'First Choice ☺', line3: 'yummy', line4: 'WeChat ♡', accent: '#1b1b1b' },
   'photo-calendar-widget': { photo1: '', photo2: '', photo3: '', leftLabel: 'Return', caption: '百事都可愛，日子像旋轉木馬', showHeart: true },
@@ -401,8 +420,8 @@ const DEFAULT_CONFIGS = {
   'week-avatar-widget': { avatar1: '', note: '「데이트 with Martin」♡', showWeather: true, showTime: true, accent: '#171717', bg: '#ffffff' },
   'week-strip-widget': { avatar1: '', line1: '☆ ʺˑˑ許願你一直在 ‖· 0:10_。', line2: 'Negative out, positive in.', startSunday: true, accent: '#171717', bg: '#ffffff' },
   'photo-halfmonth-widget': { photo1: '', photo2: '', showSeconds: true, accent: '#171717', bg: '#ffffff' },
-  'time-panel-widget': { background: '', backgroundOpacity: 100, line1: '⋆｡°✩ 오늘 하루도 행복하세요 ✩°｡⋆', line2: '⋆｡°✩ 안녕하세요 ♡⋆', showWeather: true, dim: 26 },
-  'minimal-weather-time-widget': { background: '', backgroundOpacity: 100, showSeconds: true, showWeather: true, dim: 28 },
+  'time-panel-widget': { background: '', backgroundOpacity: 100, line1: '⋆｡°✩ 오늘 하루도 행복하세요 ✩°｡⋆', line2: '⋆｡°✩ 안녕하세요 ♡⋆', showWeather: true, dim: 26, accent: '' },
+  'minimal-weather-time-widget': { background: '', backgroundOpacity: 100, showSeconds: true, showWeather: true, dim: 28, accent: '' },
 }
 
 function loadStore() {
@@ -420,6 +439,10 @@ function loadStore() {
 
 export const widgetState = reactive(loadStore())
 export const widgetPlacement = reactive({ active: false, id: '', originalLayout: null, isNew: false })
+
+function saveWidgetStateNow() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(widgetState)) } catch {}
+}
 
 export function widgetConfig(id) {
   return { ...(DEFAULT_CONFIGS[id] || {}), ...(widgetState.configs[id] || {}) }
@@ -482,6 +505,13 @@ export function setWidgetSize(id, size) {
 export function isWidgetAdded(id) {
   return (settings.homeLayout || []).some((item) => item.id === id)
 }
+function setHomeLayoutHidden(id, hidden) {
+  if (!id) return
+  const next = new Set(Array.isArray(settings.homeLayoutHiddenIds) ? settings.homeLayoutHiddenIds : [])
+  if (hidden) next.add(id)
+  else next.delete(id)
+  settings.homeLayoutHiddenIds = [...next]
+}
 export function addWidget(id, page = 0) {
   if (!WIDGET_BY_ID[id] || isWidgetAdded(id)) return false
   const layout = Array.isArray(settings.homeLayout) ? [...settings.homeLayout] : []
@@ -489,11 +519,15 @@ export function addWidget(id, page = 0) {
   const size = widgetSize(id)
   layout.push({ id, page: targetPage, x: 0, y: 0, w: size.w, h: size.h })
   settings.homeLayout = layout
+  setHomeLayoutHidden(id, false)
+  saveSettingsNow()
   return true
 }
 export function removeWidget(id) {
   if (!isWidgetAdded(id)) return false
   settings.homeLayout = (settings.homeLayout || []).filter((item) => item.id !== id)
+  setHomeLayoutHidden(id, true)
+  saveSettingsNow()
   return true
 }
 export function toggleWidget(id) {
@@ -506,6 +540,7 @@ export function setWidgetPage(id, page) {
   item.x = 0
   item.y = 0
   settings.homeLayout = [...settings.homeLayout]
+  saveSettingsNow()
   return true
 }
 export function beginWidgetPlacement(id, isNew = false) {
@@ -522,6 +557,7 @@ export function confirmWidgetPlacement() {
   widgetPlacement.id = ''
   widgetPlacement.originalLayout = null
   widgetPlacement.isNew = false
+  saveSettingsNow()
 }
 export function cancelWidgetPlacement() {
   if (Array.isArray(widgetPlacement.originalLayout)) settings.homeLayout = widgetPlacement.originalLayout
@@ -529,6 +565,7 @@ export function cancelWidgetPlacement() {
   widgetPlacement.id = ''
   widgetPlacement.originalLayout = null
   widgetPlacement.isNew = false
+  saveSettingsNow()
 }
 export function widgetPage(id) {
   return Math.max(0, Math.floor(Number((settings.homeLayout || []).find((item) => item.id === id)?.page) || 0))
@@ -550,6 +587,4 @@ export function currentLyricLine(lyric, currentTime = 0) {
   return hit
 }
 
-watch(widgetState, () => {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(widgetState)) } catch {}
-}, { deep: true })
+watch(widgetState, saveWidgetStateNow, { deep: true })

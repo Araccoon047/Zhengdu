@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { listPhotos } from '../album-store'
+import { backgroundLayerStyle } from '../background-style'
 import { mailboxState } from '../mailbox'
 import { currentTrack, musicState } from '../music-player'
 import { go, store } from '../store'
@@ -21,6 +22,10 @@ let clockTimer = null
 let photoTimer = null
 
 const config = computed(() => widgetConfig(props.id))
+const widgetBackgroundStyle = computed(() => backgroundLayerStyle(
+  config.value.background,
+  Number(config.value.backgroundOpacity ?? 100)
+))
 const isSinglePhotoWidget = computed(() => props.id === 'photo-single-widget' || props.id === 'polaroid-widget')
 const currentPhoto = computed(() => {
   if (!photos.value.length) return null
@@ -195,7 +200,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <button ref="rootEl" class="generic-widget" :class="[`gw-${id}`, { editing }]" type="button" @click="openTarget">
+  <button ref="rootEl" class="generic-widget" :class="[`gw-${id}`, { editing, 'has-accent': Boolean(config.accent) }]" :style="{ '--gw-accent': config.accent || 'var(--theme-text)' }" type="button" @click="openTarget">
+    <span v-if="config.background" class="gw-bg" :style="widgetBackgroundStyle" aria-hidden="true"></span>
     <template v-if="id === 'photo-single-widget'">
       <span class="gw-polaroid">
         <span class="gw-polaroid-photo">
@@ -281,4 +287,8 @@ onUnmounted(() => {
 .gw-countdown{height:100%;display:grid;grid-template-columns:1fr auto;align-items:center}.gw-countdown small{grid-column:1/-1;color:var(--theme-muted);font-size:9px}.gw-countdown b{font-size:clamp(20px,12cqw,34px)}.gw-countdown b i{font-style:normal;font-size:10px;margin-left:2px}.gw-countdown em{font-style:normal;color:var(--theme-muted);font-size:8px;text-align:right}
 .gw-quote,.gw-lyrics{height:100%;display:flex;flex-direction:column;justify-content:center;gap:4px}.gw-quote i{font-style:normal;color:var(--theme-primary);font-size:17px}.gw-quote b,.gw-lyrics b{font-size:clamp(9px,4.4cqw,13px);line-height:1.45}.gw-quote small,.gw-lyrics small,.gw-lyrics em{color:var(--theme-muted);font-size:8px}.gw-lyrics em{font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gw-mood,.gw-mail{height:100%;display:flex;align-items:center;gap:9px}.gw-mood i,.gw-mail i{flex:none;width:34px;height:34px;display:grid;place-items:center;border-radius:12px;background:var(--theme-soft);color:var(--theme-primary);font-size:18px;font-style:normal}.gw-mood span,.gw-mail span{min-width:0;display:flex;flex-direction:column;gap:2px}.gw-mood b,.gw-mail b{font-size:clamp(10px,5cqw,14px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gw-mood small,.gw-mail small{color:var(--theme-muted);font-size:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gw-bg{position:absolute;inset:0;z-index:0;background-size:cover;background-position:center;background-repeat:no-repeat;pointer-events:none}
+.generic-widget>.gw-clock,.generic-widget>.gw-countdown{position:relative;z-index:1}
+.generic-widget.has-accent .gw-clock b,.generic-widget.has-accent .gw-countdown b{color:var(--gw-accent)}
+.generic-widget.has-accent .gw-clock small,.generic-widget.has-accent .gw-countdown small,.generic-widget.has-accent .gw-countdown em{color:var(--gw-accent);opacity:.66}
 </style>

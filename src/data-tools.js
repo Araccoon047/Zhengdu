@@ -448,6 +448,7 @@ function contactProfile(contact) {
     momentsCoverPosY: contact.momentsCoverPosY,
     momentsName: contact.momentsName,
     momentsAvatar: contact.momentsAvatar,
+    hideCardSourceLabels: contact.hideCardSourceLabels === true,
     replyFrequency: contact.replyFrequency,
     notificationSound: contact.notificationSound,
     backstory: contact.backstory,

@@ -11,7 +11,7 @@ import ExtraWidgetCard from '../components/ExtraWidgetCard.vue'
 import { wishlistState } from '../wishlist'
 import { store, go } from '../store'
 import { homeSession } from '../link-status'
-import { settings, defaultSettings } from '../settings'
+import { saveSettingsNow, settings, defaultSettings } from '../settings'
 import { appIconSrc } from '../app-icons'
 import { backgroundLayerStyle } from '../background-style'
 import { avatarFrameStyle } from '../avatar-frame-style'
@@ -104,6 +104,10 @@ const timeCardStyle = computed(() => ({
   ...(settings.timeCardColor ? { '--home-card-color': settings.timeCardColor } : {}),
   ...(settings.timeCardTextColor ? { '--home-card-text': settings.timeCardTextColor } : {}),
 }))
+const timeCardBackgroundStyle = computed(() => backgroundLayerStyle(
+  settings.timeCardBackground,
+  Number(settings.timeCardBackgroundOpacity ?? 100)
+))
 const linkCardStyle = computed(() => ({
   ...(settings.linkStatusCardColor ? { '--home-card-color': settings.linkStatusCardColor } : {}),
   ...(settings.linkStatusCardTextColor
@@ -332,6 +336,7 @@ function compactLayoutPages() {
     const page = Math.max(0, Number(item.page) || 0)
     return { ...item, page: page < BASE_PAGE_COUNT ? page : (mapping.get(page) ?? page) }
   })
+  saveSettingsNow()
   return mapping
 }
 function setPage(index) {
@@ -534,6 +539,7 @@ function finishDrag(event) {
         w: item.w,
         h: item.h,
       }))
+      saveSettingsNow()
     }
   }
   cleanupDrag()
@@ -782,6 +788,7 @@ onUnmounted(() => {
               :style="[itemStyle('time-card'), timeCardStyle]"
               @pointerdown="beginDrag($event, 'time-card')"
             >
+              <span v-if="settings.timeCardBackground" class="time-card-bg" :style="timeCardBackgroundStyle" aria-hidden="true"></span>
               <div class="ts-top">
                 <div class="ts-cell">
                   <span class="ts-kicker">他的时间</span>
@@ -974,7 +981,7 @@ onUnmounted(() => {
 .entry-badge{position:absolute;top:4px;right:4px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--theme-accent-warm);color:#fff;font-size:9px;font-weight:800;line-height:17px;text-align:center;box-shadow:0 3px 8px rgba(var(--theme-accent-warm-rgb),.35)}
 .entry-dot{position:absolute;top:4px;right:4px;width:9px;height:9px;border-radius:50%;background:#ff3b30;box-shadow:0 0 0 2px var(--theme-surface),0 2px 6px rgba(255,59,48,.35);pointer-events:none}
 .time-card,.link-card{grid-column:span 2;grid-row:span 1;min-width:0;width:100%;overflow:hidden;border-radius:20px}
-.time-card{padding:8px 10px;display:flex;align-items:center}
+.time-card{position:relative;padding:8px 10px;display:flex;align-items:center}
 .link-card{padding:8px 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
 .ta-today-card{grid-column:span 2;grid-row:span 2;min-width:0;width:100%;overflow:hidden;border-radius:20px;padding:0;display:block;container-type:size;container-name:ta-today}
 .photo-carousel-home{min-width:0;width:100%;height:100%;border-radius:var(--widget-radius,22px);overflow:hidden}
@@ -1010,7 +1017,9 @@ onUnmounted(() => {
 @container ta-today (max-width:130px){
 .ta-today-kicker{letter-spacing:0}
 
-}.ts-top{width:100%;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:6px}
+}.time-card-bg{position:absolute;inset:0;z-index:0;background-size:cover;background-position:center;background-repeat:no-repeat;pointer-events:none}
+.time-card .ts-top{position:relative;z-index:1}
+.ts-top{width:100%;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:6px}
 .ts-cell{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;text-align:center}
 .ts-kicker{font-size:11px;font-weight:700;letter-spacing:.12em;color:var(--app-icon-color)}
 .ts-value{font-size:clamp(17px,5vw,23px);font-weight:300;letter-spacing:.02em;color:var(--theme-primary);line-height:1.1}

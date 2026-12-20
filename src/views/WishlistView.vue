@@ -442,16 +442,21 @@ function normalizeWidgetSizeInput() {
 }
 function syncWidgetLayout(enabled) {
   if (!Array.isArray(settings.homeLayout)) settings.homeLayout = []
+  const hidden = new Set(Array.isArray(settings.homeLayoutHiddenIds) ? settings.homeLayoutHiddenIds : [])
   const existing = settings.homeLayout.find((item) => item.id === 'wish-widget')
-  if (enabled && !existing) {
-    settings.homeLayout.push({ id: 'wish-widget', page: 2, x: 1, y: 2 })
-  } else if (enabled && existing && existing.page === 1 && existing.x === 2 && existing.y === 2) {
-    existing.page = 2
-    existing.x = 1
-    existing.y = 2
-  } else if (!enabled && existing) {
-    settings.homeLayout = settings.homeLayout.filter((item) => item.id !== 'wish-widget')
+  if (enabled) {
+    hidden.delete('wish-widget')
+    if (!existing) settings.homeLayout.push({ id: 'wish-widget', page: 2, x: 1, y: 2 })
+    else if (existing.page === 1 && existing.x === 2 && existing.y === 2) {
+      existing.page = 2
+      existing.x = 1
+      existing.y = 2
+    }
+  } else {
+    hidden.add('wish-widget')
+    if (existing) settings.homeLayout = settings.homeLayout.filter((item) => item.id !== 'wish-widget')
   }
+  settings.homeLayoutHiddenIds = [...hidden]
 }
 function makeTestWishAdd() {
   const result = addRandomWishlistItemByContact(wishlistState.preferredContactId || '')

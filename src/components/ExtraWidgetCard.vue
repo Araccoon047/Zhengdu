@@ -38,6 +38,10 @@ const dailyNoteBackgroundStyle = computed(() => backgroundLayerStyle(
   config.value.background,
   Number(config.value.backgroundOpacity ?? 58)
 ))
+const widgetBackgroundStyle = computed(() => backgroundLayerStyle(
+  config.value.background,
+  Number(config.value.backgroundOpacity ?? 100)
+))
 let clockTimer = null
 let weatherTimer = null
 
@@ -770,6 +774,7 @@ onUnmounted(() => {
 
     <!-- 大字时钟 -->
     <template v-else-if="id === 'clock-note-widget'">
+      <span v-if="config.background" class="xw-bg" :style="widgetBackgroundStyle" aria-hidden="true"></span>
       <div class="cn-top">
         <span class="cn-date">{{ dateShort }}<i>{{ weekdayText }}</i></span>
         <span v-if="config.mood" class="cn-mood">{{ config.mood }}</span>
@@ -966,6 +971,7 @@ onUnmounted(() => {
     <!-- 头像纪念日 -->
     <template v-else-if="id === 'couple-days-widget'">
       <div class="cd-card">
+        <span v-if="config.background" class="xw-bg" :style="widgetBackgroundStyle" aria-hidden="true"></span>
         <strong class="cd-days">{{ config.daysText || coupleDays }}<small>天</small></strong>
         <div class="cd-people">
           <span class="cd-ava" @click.stop="pickDevicePhotos(['avatar1'], squareCrop('裁剪头像', 'circle'))"><img v-if="config.avatar1" :src="config.avatar1" alt="" /><i v-else>☺</i></span>
@@ -980,7 +986,6 @@ onUnmounted(() => {
     <template v-else-if="id === 'couple-snow-widget'">
       <div class="cs-card">
         <img v-if="config.photo" class="cs-photo" :src="config.photo" alt="" :style="{ opacity: widgetOpacityPercent(config.backgroundOpacity, 80) }" />
-        <span class="cs-wash" aria-hidden="true"></span>
         <div v-if="config.snow !== false" class="cs-snow" aria-hidden="true">
           <i v-for="n in 18" :key="n" :style="snowFlake(n)"></i>
         </div>
@@ -1037,6 +1042,7 @@ onUnmounted(() => {
     <!-- 简约时钟 · 小 -->
     <template v-else-if="id === 'clock-mini-widget'">
       <div class="ckx ckx-mini" :style="{ background: config.bg || '#fff', color: config.accent || '#171717' }">
+        <span v-if="config.background" class="ckx-bg" :style="widgetBackgroundStyle" aria-hidden="true"></span>
         <div v-if="config.showClock !== false" class="ckx-face">
           <i v-for="n in 12" :key="n" class="ckx-tick" :style="{ transform: `rotate(${n * 30}deg)` }"></i>
           <span class="ckx-hand h" :style="{ transform: `rotate(${clockAngles.hour}deg)` }"></span>
@@ -1052,6 +1058,7 @@ onUnmounted(() => {
     <!-- 简约时钟日历 · 中 -->
     <template v-else-if="id === 'clock-calendar-wide'">
       <div class="ckx ckx-wide" :style="{ background: config.bg || '#fff', color: config.accent || '#171717' }">
+        <span v-if="config.background" class="ckx-bg" :style="widgetBackgroundStyle" aria-hidden="true"></span>
         <div v-if="config.showClock !== false" class="ckx-face">
           <i v-for="n in 12" :key="n" class="ckx-tick" :style="{ transform: `rotate(${n * 30}deg)` }"></i>
           <span class="ckx-hand h" :style="{ transform: `rotate(${clockAngles.hour}deg)` }"></span>
@@ -1072,6 +1079,7 @@ onUnmounted(() => {
     <!-- 简约时钟日历 · 大 -->
     <template v-else-if="id === 'clock-calendar-large'">
       <div class="ckx ckx-large" :style="{ background: config.bg || '#fff', color: config.accent || '#171717' }">
+        <span v-if="config.background" class="ckx-bg" :style="widgetBackgroundStyle" aria-hidden="true"></span>
         <div v-if="config.showClock !== false" class="ckx-face">
           <i v-for="n in 12" :key="n" class="ckx-tick" :style="{ transform: `rotate(${n * 30}deg)` }"></i>
           <span class="ckx-hand h" :style="{ transform: `rotate(${clockAngles.hour}deg)` }"></span>
@@ -1234,7 +1242,7 @@ onUnmounted(() => {
 
     <!-- 清新时间面板 -->
     <template v-else-if="id === 'time-panel-widget'">
-      <div class="tpx" @click.stop="pickDevicePhotos(['background'], wideCrop('裁剪背景图片', 2))">
+      <div class="tpx" :style="{ color: config.accent || '#fff' }" @click.stop="pickDevicePhotos(['background'], wideCrop('裁剪背景图片', 2))">
         <span class="tpx-bg" :style="panelBgStyle" aria-hidden="true"></span>
         <span class="tpx-veil" :style="{ background: `rgba(255,255,255,${(panelDim / 230).toFixed(3)})` }" aria-hidden="true"></span>
         <div class="tpx-copy">
@@ -1255,7 +1263,7 @@ onUnmounted(() => {
 
     <!-- ins 简约时间天气 -->
     <template v-else-if="id === 'minimal-weather-time-widget'">
-      <div class="mwx" @click.stop="pickDevicePhotos(['background'], wideCrop('裁剪背景图片', 2))">
+      <div class="mwx" :style="{ color: config.accent || '#fff' }" @click.stop="pickDevicePhotos(['background'], wideCrop('裁剪背景图片', 2))">
         <span class="mwx-bg" :style="panelBgStyle" aria-hidden="true"></span>
         <span class="mwx-veil" :style="{ background: `rgba(18,20,24,${(panelDim / 170).toFixed(3)})` }" aria-hidden="true"></span>
         <div class="mwx-top">
@@ -1328,6 +1336,7 @@ onUnmounted(() => {
 .xw-file{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px}
 .extra-widget.is-static{cursor:default}
 .extra-widget button{font-family:inherit}
+.xw-bg{position:absolute;inset:0;z-index:0;background-size:cover;background-position:center;background-repeat:no-repeat;pointer-events:none}
 .extra-photo-picker-layer{position:fixed;inset:0;z-index:470;box-sizing:border-box;width:100%;height:100dvh;max-height:100dvh;display:grid;place-items:center;padding:max(8px,env(safe-area-inset-top)) 8px max(8px,env(safe-area-inset-bottom));overflow:hidden;background:rgba(var(--theme-overlay-rgb),.42);-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px)}
 .extra-photo-picker-card{box-sizing:border-box;width:min(420px,100%);max-height:calc(100dvh - 16px);display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--theme-border-soft);border-radius:18px;background:var(--theme-surface);color:var(--theme-text);overflow:hidden;box-shadow:0 24px 58px rgba(var(--theme-overlay-rgb),.28)}
 .extra-photo-picker-card>header{flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
@@ -1500,7 +1509,8 @@ onUnmounted(() => {
 
 /* ============ 头像纪念日 ============ */
 .xw-couple-days-widget{background:linear-gradient(155deg,#8f8f8f,#c7c7c7 52%,#e8e8e8);color:#fff}
-.cd-card{width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(2px,1.2cqh,5px);padding:clamp(6px,3.2cqw,12px);text-align:center;text-shadow:0 1px 6px rgba(0,0,0,.2)}
+.cd-card{position:relative;z-index:1;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(2px,1.2cqh,5px);padding:clamp(6px,3.2cqw,12px);text-align:center;text-shadow:0 1px 6px rgba(0,0,0,.2)}
+.cd-card>:not(.xw-bg){position:relative;z-index:1}
 .cd-days{font-size:clamp(18px,9.6cqw,34px);font-weight:800;line-height:1;letter-spacing:-.03em}
 .cd-days small{font-size:.42em;font-weight:500;margin-left:2px}
 .cd-people{display:flex;gap:clamp(4px,2.4cqw,10px);margin:2px 0}
@@ -1512,8 +1522,7 @@ onUnmounted(() => {
 /* ============ 雾面飘雪 ============ */
 .xw-couple-snow-widget{background:#f4f4f2;overflow:hidden}
 .cs-card{position:relative;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(2px,1.2cqh,5px);padding:clamp(7px,3.4cqw,13px);overflow:hidden;background:linear-gradient(160deg,#fdfdfc,#e8ecee);color:#575756}
-.cs-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:grayscale(.55) brightness(1.4) contrast(.72);opacity:.8}
-.cs-wash{position:absolute;inset:0;background:rgba(255,255,255,.62)}
+.cs-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.8}
 .cs-snow{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1}
 .cs-snow i{position:absolute;top:-8%;border-radius:50%;background:#fff;box-shadow:0 0 5px rgba(255,255,255,.95);animation-name:cs-fall;animation-timing-function:linear;animation-iteration-count:infinite}
 .cs-people{position:relative;display:flex;gap:clamp(5px,3cqw,10px);z-index:2}
@@ -1584,7 +1593,8 @@ onUnmounted(() => {
 .mm-controls .mm-play svg{width:48%;height:48%}
 
 /* ============ 大字时钟 ============ */
-.xw-clock-note-widget{display:flex;flex-direction:column;padding:clamp(9px,3.6cqw,16px) clamp(11px,4.4cqw,20px);background:color-mix(in srgb,var(--theme-text) 5%,var(--theme-surface));border:1px solid color-mix(in srgb,var(--theme-text) 6%,transparent);color:var(--xw-accent)}
+.xw-clock-note-widget{position:relative;display:flex;flex-direction:column;padding:clamp(9px,3.6cqw,16px) clamp(11px,4.4cqw,20px);background:color-mix(in srgb,var(--theme-text) 5%,var(--theme-surface));border:1px solid color-mix(in srgb,var(--theme-text) 6%,transparent);color:var(--xw-accent)}
+.cn-top,.cn-time,.cn-sentence{position:relative;z-index:1}
 .cn-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:clamp(6px,2.7cqw,10px);letter-spacing:.08em;opacity:.66}
 .cn-date{display:flex;align-items:baseline;gap:6px;font-variant-numeric:tabular-nums}
 .cn-date i{font-style:normal}
@@ -1670,6 +1680,8 @@ onUnmounted(() => {
 
 /* ============ 简约时钟 / 日历 ============ */
 .ckx{position:relative;display:flex;box-sizing:border-box;width:100%;height:100%;overflow:hidden;border-radius:inherit;box-shadow:0 18px 40px -34px rgba(40,36,32,.5)}
+.ckx-bg{position:absolute;inset:0;z-index:0;background-size:cover;background-position:center;background-repeat:no-repeat;pointer-events:none}
+.ckx>:not(.ckx-bg){position:relative;z-index:1}
 .ckx-mini{flex-direction:column;align-items:center;justify-content:center;gap:clamp(3px,2cqh,9px);padding:clamp(8px,4cqw,16px)}
 .ckx-face{position:relative;flex:none;display:block;aspect-ratio:1;border-radius:50%;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 14%,transparent)}
 .ckx-mini .ckx-face{width:clamp(24px,32cqw,52px)}

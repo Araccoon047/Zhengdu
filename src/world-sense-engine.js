@@ -419,7 +419,10 @@ weather: null };
 const en = root.by[cid];
 if (!en.world || typeof en.world !== 'object') en.world = { hh: 0, mm: 0, last: 0, next: 0 };
 if (!Array.isArray(en.hist)) en.hist = [];
-else en.hist = en.hist.filter(e => e && typeof e === 'object' && typeof e.ts === 'number');
+else {
+  const cleanHistory = en.hist.filter(e => e && typeof e === 'object' && typeof e.ts === 'number');
+  if (cleanHistory.length !== en.hist.length) en.hist = cleanHistory;
+}
 if (!Array.isArray(en.spoken)) en.spoken = [];
 if (!CJ_PRESENCE[en.p]) en.p = 'nearby';
 if (!CJ_ACTIVITY[en.a]) en.a = 'free';
@@ -1729,7 +1732,7 @@ function cjTimeOnOf(cid) {
 const r = _cjRoot();
 const id = cid || _cjSel || (typeof data !== 'undefined' && data && data.activeChat) || '';
 let en = null;
-try { if (id && !_cjIsGroup(id) && _cjContact(id)) en = _cjEntry(id); } catch (e) {}
+try { if (id && !_cjIsGroup(id) && _cjContact(id)) en = (_cjRoot().by && _cjRoot().by[id]) || null; } catch (e) {}
 if (en && typeof en.timeOn === 'boolean') return en.timeOn;
 return r.timeOn !== false;
 }
@@ -2787,19 +2790,34 @@ export {
   cjPopClose,
 }
 
+function readWorldSenseEntry(id) {
+  const root = _cjRoot()
+  let en = root.by && root.by[id]
+  if (!en || typeof en !== 'object') en = _cjEntry(id)
+  if (!en || typeof en !== 'object') return null
+  const now = Date.now()
+  const saved = en.world && typeof en.world === 'object' ? en.world : null
+  const world = (!saved || typeof saved.last !== 'number' || saved.last > now || (now - saved.last) / 36e5 >= (saved.next || 0))
+    ? _cjRollWorld(en, now)
+    : saved
+  const timeOn = typeof en.timeOn === 'boolean' ? en.timeOn : root.timeOn !== false
+  return { root, en, world, timeOn }
+}
+
 export function worldSenseSummary(cid) {
   try {
-    cjianTick()
     const id = cid || data.activeChat
     if (!id || _cjIsGroup(id) || !_cjContact(id)) return ''
-    const en = _cjEntry(id)
-    if (_cjHiding(en)) return '暂隐' + (cjTimeOnOf(id) && !cjHideTimeOnOf() ? ' · TA那边 ' + _cjPad(en.world.hh) + ':' + _cjPad(en.world.mm) : '')
-    const activity = _cjActLabelOf(en)
-    const mood = _cjRoot().moodOn === false ? '' : _cjMoodPairLabel(en.mo, '')
-    const time = cjTimeOnOf(id) && !(cjHideTimeOnOf() && _cjHiding(en))
-      ? 'TA那边 ' + _cjPad(en.world.hh) + ':' + _cjPad(en.world.mm)
+    const state = readWorldSenseEntry(id)
+    if (!state) return ''
+    const { root, en, world, timeOn } = state
+    const timeLabel = timeOn && !(cjHideTimeOnOf() && _cjHiding(en))
+      ? 'TA那边 ' + _cjPad(world.hh) + ':' + _cjPad(world.mm)
       : ''
-    return [activity, mood, time].filter(Boolean).join(' · ')
+    if (_cjHiding(en)) return '暂隐' + (timeLabel ? ' · ' + timeLabel : '')
+    const activity = _cjActLabelOf(en)
+    const mood = root.moodOn === false ? '' : _cjMoodPairLabel(en.mo, '')
+    return [activity, mood, timeLabel].filter(Boolean).join(' · ')
   } catch (error) {
     return ''
   }
@@ -2809,17 +2827,17 @@ export function worldSenseClock(cid) {
   try {
     const id = cid || data.activeChat || chatState.contacts[0]?.id || ''
     if (!id || _cjIsGroup(id) || !_cjContact(id)) return null
-    const en = _cjEntry(id)
-    if (!en || !en.world) return null
-    _cjWorldHour(en)
+    const state = readWorldSenseEntry(id)
+    if (!state) return null
+    const { en, world, timeOn } = state
     return {
-      hour: Number(en.world.hh) || 0,
-      minute: Number(en.world.mm) || 0,
-      hm: _cjPad(en.world.hh || 0) + ':' + _cjPad(en.world.mm || 0),
-      half: en.world.half || '',
+      hour: Number(world.hh) || 0,
+      minute: Number(world.mm) || 0,
+      hm: _cjPad(world.hh || 0) + ':' + _cjPad(world.mm || 0),
+      half: world.half || '',
       offsetMinutes: _cjOffsetMin(en),
       offsetLabel: _cjOffsetLabel(en),
-      timeOn: cjTimeOnOf(id),
+      timeOn,
     }
   } catch {
     return null

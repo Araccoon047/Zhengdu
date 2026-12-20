@@ -290,6 +290,19 @@ function scrollTo(id) {
       <div class="tap-preview-row is-other"><div class="bubble echoes-bubble-other">我在想你，刚看到消息。</div></div>
     </div>
 
+    <label class="tap-source-toggle">
+      <span>
+        <strong>隐藏字卡出处标签</strong>
+        <small>开启后，聊天气泡旁不再显示字卡分组、来源和拼词标签。</small>
+      </span>
+      <input
+        type="checkbox"
+        :checked="contact?.hideCardSourceLabels === true"
+        :disabled="!contact"
+        @change="contact && (contact.hideCardSourceLabels = $event.target.checked)"
+      />
+    </label>
+
     <section id="tap-bubble" class="tap-section">
       <div class="tap-section-head">
         <div><strong>气泡 CSS</strong><span>独立于网站主题，可自由搭配</span></div>
@@ -421,6 +434,7 @@ function scrollTo(id) {
 .tap-inline-row{display:flex;gap:6px}.tap-inline-row input{flex:1;min-width:0}.tap-inline-row button{padding:0 10px}.tap-inline-row button:disabled{opacity:.45;cursor:default}
 .tap-adjust{display:flex;flex-direction:column;gap:7px;padding:10px;border:1px solid var(--theme-border-soft);border-radius:10px;background:var(--theme-soft)}.tap-adjust label{display:grid;grid-template-columns:40px minmax(0,1fr) 46px;align-items:center;gap:7px;color:var(--theme-muted);font-size:9px}.tap-adjust input[type=range]{width:100%;height:22px;margin:0;padding:0;border:0;background:transparent;accent-color:var(--theme-primary)}.tap-adjust b{text-align:right;color:var(--theme-text);font-size:9px}
 .tap-color-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.tap-color-grid label{display:flex;flex-direction:column;gap:5px;padding:9px;border:1px solid var(--theme-border-soft);border-radius:9px;background:var(--theme-soft);color:var(--theme-muted);font-size:9px}.tap-color-grid input[type=color]{width:100%;height:30px;padding:2px;border:1px solid var(--theme-border-soft);border-radius:8px;background:var(--theme-surface)}.tap-color-grid button{align-self:flex-start;min-height:28px}
+.tap-source-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--theme-border-soft);border-radius:10px;background:var(--theme-soft);cursor:pointer}.tap-source-toggle>span{display:flex;flex-direction:column;gap:3px;min-width:0}.tap-source-toggle strong{color:var(--theme-text);font-size:9.5px}.tap-source-toggle small{color:var(--theme-muted);font-size:8.5px;line-height:1.45}.tap-source-toggle input{flex:none;accent-color:var(--theme-primary)}
 .tap-notice{position:sticky;bottom:4px;align-self:center;padding:6px 11px;border-radius:999px;background:var(--theme-primary);color:var(--theme-inverse);font-size:9px;font-weight:750;box-shadow:0 8px 22px rgba(var(--theme-overlay-rgb),.18)}
 @media(max-width:520px){.tap-color-grid{grid-template-columns:1fr}.tap-hero{align-items:flex-start;flex-direction:column}.tap-hero button{align-self:stretch}}
 </style>

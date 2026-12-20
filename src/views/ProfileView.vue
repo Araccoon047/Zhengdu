@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { settings } from '../settings'
+import { APP_VERSION_NAME, markAnnouncementSeen } from '../app-version'
 import { store, go } from '../store'
 import { cropImage } from '../image-crop'
 import { imageFileToOriginalDataUrl } from '../image-utils'
@@ -22,6 +23,10 @@ const contacts = computed(() => chatState.contacts)
 const currentContact = computed(() => primaryContact())
 const managerOpen = ref(false)
 const welcomeNoticeOpen = ref(false)
+function closeWelcomeNotice() {
+  welcomeNoticeOpen.value = false
+  markAnnouncementSeen()
+}
 const editorOpen = ref(false)
 const editingContact = ref(null)
 const expandedRelated = ref('')
@@ -355,12 +360,12 @@ function initials(contact) {
       </summary>
       <div class="profile-about-body">
         <p><strong>作者</strong><span>南岭</span></p>
-        <p><strong>当前版本</strong><span>Zhengdu3.0</span></p>
+        <p><strong>当前版本</strong><span>{{ APP_VERSION_NAME }}</span></p>
         <button class="about-notice-button" type="button" @click="welcomeNoticeOpen = true">查看公告</button>
       </div>
     </details>
 
-    <WelcomeNoticeDialog v-if="welcomeNoticeOpen" @close="welcomeNoticeOpen = false" />
+    <WelcomeNoticeDialog v-if="welcomeNoticeOpen" @close="closeWelcomeNotice" />
 
     <teleport to="body">
       <transition name="dialog-fade">

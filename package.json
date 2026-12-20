@@ -1,7 +1,7 @@
 {
   "name": "zhengdu",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.0.2",
   "type": "module",
   "description": "争渡 · 小手机风格的网页版（后续套壳为安卓 APP）",
   "scripts": {

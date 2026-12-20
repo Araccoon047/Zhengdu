@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ProbabilityField from '../components/ProbabilityField.vue'
 import { chatState, contactDisplayName } from '../chat'
 import {
@@ -25,6 +25,7 @@ import {
   currentMusicContactId,
   contactMusicName,
   currentTrack,
+  endTogetherListening,
   enqueueTrack,
   ensureTrackLyric,
   formatMusicTime,
@@ -89,6 +90,8 @@ const cleanResult = ref(null)
 const batchMode = ref(false)
 const selectedIds = ref([])
 const fileInput = ref(null)
+const lyricsWrapRef = ref(null)
+const lyricLineRefs = ref([])
 const notice = ref('')
 let searchToken = 0
 
@@ -557,6 +560,22 @@ function toggleLyrics() {
   playerLyrics.value = !playerLyrics.value
   if (playerLyrics.value && currentTrack.value) ensureTrackLyric(currentTrack.value.id)
 }
+function setLyricLineRef(el, index) {
+  if (el) lyricLineRefs.value[index] = el
+}
+function scrollActiveLyric(behavior = 'smooth') {
+  const wrap = lyricsWrapRef.value
+  const line = lyricLineRefs.value[lyricIndex.value]
+  if (!wrap || !line) return
+  const wrapRect = wrap.getBoundingClientRect()
+  const lineRect = line.getBoundingClientRect()
+  const nextTop = Math.max(0, wrap.scrollTop + lineRect.top - wrapRect.top - (wrap.clientHeight - lineRect.height) / 2)
+  try {
+    wrap.scrollTo({ top: nextTop, behavior })
+  } catch {
+    wrap.scrollTop = nextTop
+  }
+}
 function saveSettingsNow() {
   settingsOpen.value = false
   notify('音乐设置已保存')
@@ -578,6 +597,11 @@ watch(() => currentTrack.value?.id, (id) => {
 watch(() => musicState.library.length, () => { if (!dailyRows.value.length) loadDaily() })
 watch(playerOpen, (open) => {
   try { document.body.classList.toggle('music-fullscreen-open', Boolean(open)) } catch {}
+})
+watch([lyricIndex, playerLyrics, playerOpen, () => currentTrack.value?.id], async () => {
+  if (!playerOpen.value || !playerLyrics.value) return
+  await nextTick()
+  requestAnimationFrame(() => scrollActiveLyric())
 })
 onMounted(() => {
   loadDaily()
@@ -841,9 +865,9 @@ onBeforeUnmount(() => {
             <h2>{{ currentTrack?.name || '还没有在放的歌' }}</h2>
             <p>{{ currentTrack?.artist || '去发现搜一首' }}</p>
           </div>
-          <div v-else class="lyrics-wrap">
+          <div v-else ref="lyricsWrapRef" class="lyrics-wrap">
             <div v-if="lyricLines.length" class="lyrics-lines">
-              <p v-for="(line, index) in lyricLines" :key="`${line.time}-${index}`" :class="{ active: index === lyricIndex }" @click="seekMusic(line.time)">{{ line.text }}</p>
+              <p v-for="(line, index) in lyricLines" :ref="(el) => setLyricLineRef(el, index)" :key="`${line.time}-${index}`" :class="{ active: index === lyricIndex }" @click="seekMusic(line.time)">{{ line.text }}</p>
             </div>
             <div v-else class="music-empty">{{ musicState.lyricLoading === currentTrack?.id ? '正在取歌词…' : currentTrack?.sourceId ? '这首还没有可取到的歌词' : '这首没有在线歌词' }}</div>
           </div>
